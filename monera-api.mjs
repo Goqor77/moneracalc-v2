@@ -1,3 +1,4 @@
+import {backupRoute} from './backup.mjs';
 import {googleRoutes} from './google.mjs';
 import {telegramRoutes} from './telegram.mjs';
 /* Monera: сервер пользователей и курса (Cloudflare Worker + KV)
@@ -119,6 +120,7 @@ async function admin(env, request, url, ctx) {
   const db = await getDb(env);
   const list = () => ({ users: db.users.map(adminPub), root:tk.s==='admin', actor:tk.s });
   const path = url.pathname;
+  if (path.startsWith('/admin/backup/')) { if(tk.s!=='admin') return json(env,{error:'forbidden'},403); return backupRoute(env,request,path,json); }
 
   if (path.startsWith('/admin/messages')) { const r = await adminMessages(env, request, ctx, url, db); if (r) return r; }
 

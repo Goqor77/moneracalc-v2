@@ -943,6 +943,18 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
     <button id="tgSendBtn" type="button">Отправить через бота</button>
    <p class="hint" id="tgSendState" style="margin-top:8px"></p>
   </div>
+  <div class="card adm-card only-srv" id="backupPanel" hidden>
+   <p class="cap">Резервные копии</p>
+   <p class="hint">Только главный администратор. Копии зашифрованы. Автоматически: 04:00 Ереван при настроенном Cron. Хранение: 7 ежедневных, 3 ручных и 3 страховочных копии.</p>
+   <button id="backupRefresh" type="button" class="ghost">Обновить список</button>
+   <button id="backupCreate" type="button">Создать резервную копию</button>
+   <label class="lbl" for="backupSelect">Копия на сервере</label><select class="txt" id="backupSelect"></select>
+   <button id="backupDownload" type="button" class="ghost">Скачать выбранную копию</button>
+   <label class="lbl" for="backupFile">Или восстановить из скачанного файла</label><input class="txt" id="backupFile" type="file" accept=".json,application/json">
+   <label class="lbl" for="backupPassword">Пароль главного администратора для восстановления</label><input class="txt" id="backupPassword" type="password" autocomplete="off">
+   <button id="backupRestore" class="out" type="button">Восстановить данные</button>
+   <p class="hint" id="backupState" role="status" aria-live="polite"></p>
+  </div>
   <div class="card adm-card only-srv">
    <p class="cap">Перенос старого списка</p>
    <p class="hint">Один раз загрузите на сервер пользователей, которые уже есть на странице. Их пароли переносятся без изменений.</p>
@@ -1407,7 +1419,7 @@ async function openAdmin(){
    admToken=null;return}
   admList=r.data.users.map(u=>({...u}));admRoot=r.data.root!==false;admActor=r.data.actor||'admin';
  }else admList=USERS.map(u=>({...u}));
- document.body.classList.add('admin');renderAdmin();renderGh();renderAdmBanks();renderTg();refreshTgReg();tgCheckPublished();$('adm').scrollTop=0;
+ document.body.classList.add('admin');$('backupPanel').hidden=!SERVER||!admRoot;renderAdmin();renderGh();renderAdmBanks();renderTg();refreshTgReg();tgCheckPublished();$('adm').scrollTop=0;
 }
 function closeAdmin(){closeEdit();doLogout();$('auditList').textContent='';$('pw').focus()}
 function saveUsers(){
@@ -2955,6 +2967,17 @@ async function action(name){const u=admList.find(x=>x.id===editId);if(!u)return;
 $('eBlock').onclick=()=>action(admList.find(x=>x.id===editId)?.blocked?'unblock':'block');$('eRole').onclick=()=>action(admList.find(x=>x.id===editId)?.admin?'revoke_admin':'grant');$('eRevoke').onclick=()=>action('logout');$('eUnlink').onclick=()=>action('unlink_google');
 $('admAudit').onclick=async()=>{const r=await api('/admin/audit',{token:admToken}),box=$('auditList');box.textContent=r.ok?(r.data.events.map(e=>new Date(e.ts).toLocaleString('ru-RU')+' · '+e.actor+' · '+e.action+' · '+e.target).join('\n')||'Записей пока нет.'):'Не удалось получить журнал.';};
 const q=new URLSearchParams(location.search),result=q.get('google');if(result){q.delete('google');history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));if(result==='done'){api('/auth/google/finish',{method:'POST',body:{}}).then(async r=>{if(r.ok)await acceptLogin(r.data);else show('Вход не завершён. Попробуйте снова.');});}else if(result==='linked'){setTimeout(()=>show(labels.linked),1500);}else if(result==='blocked'||result==='pending')window.moneraDenied?.(result);else show(labels[result]||'Ошибка Google.');}googleStatus();
+})();
+</script>
+<script>
+(()=>{let busy=false;const el=id=>document.getElementById(id), msg=t=>el('backupState').textContent=t;
+const req=(path,body)=>api('/admin/backup/'+path,{token:admToken,timeout:150000,...(body===undefined?{}:{method:'POST',body})});
+const err=r=>({backup_not_configured:'Добавьте BACKUP_ENCRYPTION_KEY в Render.',backup_storage_or_database_error:'Ошибка Supabase: проверьте SQL и Storage.',backup_too_large:'Копия превышает лимит 8 МиБ.',invalid_backup_or_key:'Файл повреждён или ключ шифрования не совпадает.',restore_confirmation_failed:'Неверный пароль администратора.',no_account_database:'База аккаунтов ещё не создана.',forbidden:'Доступ запрещён.'}[r.data?.error]||'Ошибка: '+(r.data?.error||r.status||'нет связи'));
+async function refresh(){const r=await req('list');if(!r.ok){msg(err(r));return false;}const sel=el('backupSelect');sel.replaceChildren();for(const x of r.data.items){const o=document.createElement('option');o.value=x.name;o.textContent=x.name+' · '+Math.ceil(x.size/1024)+' КБ';sel.append(o);}msg(r.data.items.length?'Копий: '+r.data.items.length:'Копий пока нет.');return true;}
+function bind(id,fn){el(id).onclick=async()=>{if(busy||!admRoot||!admToken)return;busy=true;const btns=['backupRefresh','backupCreate','backupDownload','backupRestore'];btns.forEach(k=>el(k).disabled=true);try{await fn();}catch(e){msg('Не удалось выполнить операцию: '+e.message);}finally{busy=false;btns.forEach(k=>el(k).disabled=false);}};}
+bind('backupRefresh',refresh);bind('backupCreate',async()=>{msg('Создаём копию…');const r=await req('create',{});if(!r.ok)return msg(err(r));await refresh();msg('Копия создана: '+r.data.name+(r.data.cleanup?'':' (очистка старых копий не удалась)'));});
+bind('backupDownload',async()=>{const name=el('backupSelect').value;if(!name)return msg('Выберите копию.');const r=await req('download',{name});if(!r.ok)return msg(err(r));const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify(r.data.backup)],{type:'application/json'}));a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);msg('Зашифрованная копия подготовлена к скачиванию.');});
+bind('backupRestore',async()=>{const password=el('backupPassword').value,name=el('backupSelect').value,file=el('backupFile').files[0];el('backupPassword').value='';if(!password||(!name&&!file))return msg('Введите пароль и выберите копию.');if(!confirm('ВНИМАНИЕ: текущие постоянные данные будут заменены содержимым копии. Все обычные сессии завершатся. Продолжить?'))return;let backup;if(file){if(file.size>12*1024*1024)return msg('Файл слишком большой.');backup=JSON.parse(await file.text());}msg('Восстанавливаем…');const r=await req('restore',{name,backup,password,confirm:'RESTORE'});if(!r.ok)return msg(err(r));el('backupFile').value='';alert('Данные восстановлены. Страховочная копия: '+r.data.safety+'. Войдите заново.');location.reload();});
 })();
 </script>
 </body>

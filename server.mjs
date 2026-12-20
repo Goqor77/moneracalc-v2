@@ -1,3 +1,4 @@
+import {makeBackup} from './backup.mjs';
 import {timingSafeEqual} from 'node:crypto';
 import {rates,history,tick,telegramCall} from './p2p.mjs';
 import http from 'node:http';
@@ -22,6 +23,12 @@ function reply(res,status,obj){res.writeHead(status,{'content-type':'application
 const server=http.createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://localhost');
  if(url.pathname==='/health'){let db=false;if(configured)try{await env.DB.get('db','json');db=true}catch{}return reply(res,configured&&db?200:503,{ok:configured&&db,configured,database:db});}
+ if(url.pathname==='/jobs/backup'&&req.method==='POST'){
+  const secret=env.BACKUP_CRON_SECRET||'', got=String(req.headers.authorization||''), expected='Bearer '+secret;
+  if(secret.length<32||Buffer.byteLength(got)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(got),Buffer.from(expected)))return reply(res,403,{error:'forbidden'});
+  if(!configured)return reply(res,503,{error:'not_configured'});
+  try{return reply(res,200,{ok:true,...await serial(()=>makeBackup(env,'daily'))})}catch{return reply(res,502,{error:'backup_failed'})}
+ }
  if(url.pathname==='/jobs/p2p'&&req.method==='POST'){
   const secret=env.P2P_CRON_SECRET||'',got=String(req.headers.authorization||'');const expected='Bearer '+secret;
   if(secret.length<32||Buffer.byteLength(got)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(got),Buffer.from(expected)))return reply(res,403,{error:'forbidden'});
@@ -38,7 +45,7 @@ const server=http.createServer(async(req,res)=>{try{
  if(req.method==='GET'&&Object.hasOwn(files,url.pathname)){const f=files[url.pathname];res.writeHead(200,{'content-type':mime[f.split('.').pop()],'cache-control':'no-cache','x-content-type-options':'nosniff'});return res.end(await readFile(root+f));}
  if(!/^\/(login|me|sync|rate|auth\/google\/|admin\/|messages|telegram\/|push\/)/.test(url.pathname))return reply(res,404,{error:'not_found'});
  if(!configured)return reply(res,503,{error:'not_configured'});
- const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1024*1024)return reply(res,413,{error:'too_large'});chunks.push(chunk)}
+ const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>(url.pathname==='/admin/backup/restore'?12*1024*1024:1024*1024))return reply(res,413,{error:'too_large'});chunks.push(chunk)}
  let body=Buffer.concat(chunks);const h=new Headers();for(const [k,v] of Object.entries(req.headers))if(v!==undefined)h.set(k,Array.isArray(v)?v.join(', '):v);
  h.set('CF-Connecting-IP',String(req.headers['x-forwarded-for']||req.socket.remoteAddress||'unknown').split(',').at(-1).trim());
  if(url.pathname==='/admin/import'&&req.method==='POST'){let list=[];try{const d=JSON.parse(env.LEGACY_USERS_JSON||'[]');list=(Array.isArray(d)?d:d.users||[]).map(u=>({...u,lh:u.h||u.lh}));}catch{return reply(res,400,{error:'invalid_import_config'})}body=Buffer.from(JSON.stringify({users:list}));}

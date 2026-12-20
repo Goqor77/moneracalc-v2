@@ -1,7 +1,7 @@
-Monera v2 — maintenance update
-Replace only server.mjs in moneracalc-v2. Based on the sync/block update.
-Run maintenance.sql in Supabase SQL Editor separately, never as a web asset.
-Cron P2P remains unchanged, every minute. The maintenance job runs daily at 00:15 in cron's configured timezone (UTC by default).
-A duplicate P2P request while a previous job is queued or running returns HTTP 200 with skipped:true. This guard is per Node process, not a distributed lock. Failed checks are still reported as HTTP 502.
-P2P history already retains seven days. No change to user history, OAuth, Telegram or PWA.
-Check cron.job_run_details for maintenance success and net._http_response for P2P results. SQL was not executed on your database.
+Monera backup update — только для moneracalc-v2.
+1. Сохраните копии текущих файлов GitHub. Выполните setup-backup.sql в Supabase SQL Editor.
+2. Render Environment: BACKUP_ENCRYPTION_KEY и BACKUP_CRON_SECRET — две разные случайные строки минимум 32 символа, лучше по 64. Сохраните ключ шифрования отдельно, а также APP_SECRET: без них восстановление паролей/копий невозможно. Не меняйте APP_SECRET. Не публикуйте ключи.
+3. Загрузите в корень GitHub только index.html, server.mjs, monera-api.mjs, backup.mjs; остальные файлы не меняйте. Deploy. Главный администратор: Настройки → Резервные копии → Создать, Обновить список, Скачать.
+4. В Supabase Vault создайте monera_backup_cron_secret со значением BACKUP_CRON_SECRET. Выполните schedule-backup.sql, проверив домен. Расписание 00:00 UTC = 04:00 Ереван.
+5. Проверьте на тестовой базе восстановление. В рабочей базе восстановление заменяет постоянные данные и завершает обычные сессии. При восстановлении временно остановите P2P Cron и попросите пользователей закрыть сайт. Не используйте восстановление для простой проверки.
+Копии: 7 ежедневных, 3 ручных, 3 страховочных. Лимит исходного JSON 8 МиБ на копию; шифрование AES-256-GCM. Только главный администратор имеет доступ. Storage в том же проекте не является независимой внешней копией: регулярно скачивайте копии на своё устройство. Временно истекающие записи и pending push исключены. Render secrets не включены. Проверено локально, реальная SQL/Storage/Cron интеграция не проверена.
