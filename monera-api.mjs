@@ -37,7 +37,7 @@ async function signToken(env, role, sub, ttlMs, version=0) {
   const sig = B64(await hmac(env.APP_SECRET, 'tok:' + payload));
   return payload + '.' + sig;
 }
-async function readToken(env, request) {
+async function readToken(env, request, diagnose=false) {
   const h = request.headers.get('authorization') || '';
   const t = h.startsWith('Bearer ') ? h.slice(7) : '';
   const [payload, sig] = t.split('.');
@@ -50,6 +50,7 @@ async function readToken(env, request) {
     if (!['a','u'].includes(d.r)) return null;
     if (d.r === 'a' && d.s === 'admin') return d;
     const db = await getDb(env), u = db.users.find(u => u.id === d.s);
+    if (diagnose && u?.blocked) return {...d, denied:u.pending?'pending':'blocked'};
     if (!u || u.blocked || (u.sessionVersion||0)!==(d.v||0) || (d.r==='a'&&!u.admin)) return null;
     if (Date.now()-(u.lastSeen||0)>300000) { u.lastSeen=Date.now(); await saveDb(env,db); }
     return d;
@@ -106,7 +107,8 @@ async function login(env, request) {
     u = db.users.find(x => x.lh && safeEq(x.lh, lh));
     if (u) { u.pk = pk; delete u.lh; try { await saveDb(env, db); } catch (e) {} }
   }
-  if (!u || u.blocked) { await rlFail(env, ip, st); return json(env, { error: 'bad_password' }, 401); }
+  if (u?.blocked) return json(env,{error:u.pending?'pending':'blocked'},403);
+  if (!u) { await rlFail(env, ip, st); return json(env, { error: 'bad_password' }, 401); }
   if (st) { try { await env.DB.delete('rl:' + ip); } catch (e) {} }
   return json(env, await userLogin(env,db,u));
 }
@@ -367,6 +369,39 @@ async function rate(env) {
   return json(env, { error: 'unavailable' }, 502);
 }
 
+const syncSettings=new Set(['monera_banks','monera_rt_mode','monera_manual','monera_animals','monera_hide_sums','pref']);
+async function syncUser(env,request){
+ const tk=await readToken(env,request,true);
+ if(tk?.denied)return json(env,{error:tk.denied},403);
+ if(!tk||(tk.r!=='u'&&!(tk.r==='a'&&tk.s==='admin')))return json(env,{error:'unauthorized'},401);
+ const key='sync:'+tk.s;
+ const state=await env.DB.get(key,'json')||{history:[],settings:{},revision:0};
+ if(request.method==='GET')return json(env,state);
+ let b;try{b=await request.json()}catch{return json(env,{error:'bad_request'},400)}
+ if(!b||!Array.isArray(b.changes)||b.changes.length>600||!b.settings||typeof b.settings!=='object'||Array.isArray(b.settings))return json(env,{error:'bad_request'},400);
+ const map=new Map(state.history.map(x=>[x.id,x]));
+ const allowed=new Set(['id','ts','sig','from','to','who','title','profit','pct','rub','usdPlat','text','note','tg']);
+ for(const c of b.changes){
+  if(!c||typeof c.id!=='string'||!(/^[a-zA-Z0-9_-]{1,80}$/).test(c.id))return json(env,{error:'bad_record'},400);
+  if(c.remove===true){map.delete(c.id);continue;}
+  if(!c.patch||typeof c.patch!=='object'||Array.isArray(c.patch))return json(env,{error:'bad_record'},400);
+  const old=map.get(c.id);if(!old&&!c.create)continue;
+  const x={...(old||{}),id:c.id};
+  for(const [k,v] of Object.entries(c.patch)){
+   if(!allowed.has(k)||k==='id'||!['string','number','boolean'].includes(typeof v)&&v!==null||typeof v==='string'&&v.length>16000)return json(env,{error:'bad_record'},400);
+   if(v===null)delete x[k];else x[k]=v;
+  }
+  if(!Number.isFinite(x.ts)||Math.abs(x.ts)>8.64e15||typeof x.title!=='string'||typeof x.text!=='string'||!Number.isFinite(x.profit)||!Number.isFinite(x.pct))return json(env,{error:'bad_record'},400);
+  map.set(c.id,x);
+ }
+ for(const [k,v] of Object.entries(b.settings)){
+  if(!syncSettings.has(k)||v!==null&&(typeof v!=='string'||v.length>4000))return json(env,{error:'bad_settings'},400);
+  state.settings[k]=v;
+ }
+ state.history=[...map.values()].sort((a,b)=>b.ts-a.ts).slice(0,200);state.revision=(state.revision||0)+1;
+ if(JSON.stringify(state).length>850000)return json(env,{error:'sync_too_large'},413);
+ await env.DB.put(key,JSON.stringify(state));return json(env,state);
+}
 const telegram=telegramRoutes({json,readToken,getDb});
 const google=googleRoutes({json,readToken,getDb,saveDb,newId,userLogin,audit,revoke});
 export default {
@@ -378,8 +413,10 @@ export default {
       if (url.pathname.startsWith('/auth/google/')) return await google(env,request,url);
       if (url.pathname.startsWith('/telegram/')) return await telegram(env,request,url);
       if (url.pathname === '/login' && request.method === 'POST') return await login(env, request);
+      if (url.pathname === '/sync' && ['GET','POST'].includes(request.method)) return await syncUser(env,request);
       if (url.pathname === '/me' && request.method === 'GET') {
-        const tk = await readToken(env, request);
+        const tk = await readToken(env, request,true);
+        if(tk?.denied) return json(env,{error:tk.denied},403);
         if (!tk || tk.r !== 'u') return json(env, { error: 'unauthorized' }, 401);
         const u = (await getDb(env)).users.find(x => x.id === tk.s);
         return u ? json(env, { user: pub(u), googleLinked:!!u.googleSub }) : json(env, { error: 'unauthorized' }, 401);

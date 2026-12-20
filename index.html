@@ -1272,7 +1272,7 @@ function enter(user){
  me=user;loadPrefs();
  applyRateLock();
  document.body.classList.remove('locked');
- renderGreeting();renderSettings();render();startRate();
+ renderGreeting();renderSettings();render();startRate();window.moneraSyncEnter?.();
 }
 const LOCK_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 const rateLocked=()=>!!me&&me.canPct===false;
@@ -1332,6 +1332,7 @@ async function tryLogin(){
    const r=await api('/login',{method:'POST',body:{password:v}});
    if(r.status===0){$('err').textContent='Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.';return}
    if(r.status===429){$('err').textContent='Слишком много попыток. Подождите несколько минут.';return}
+   if(r.data?.error==='blocked'||r.data?.error==='pending'){window.moneraDenied?.(r.data.error);return}
    if(r.status===401){badPw();return}
    if(!r.ok||!r.data){
     const code=r.data&&r.data.error?r.data.error:'';
@@ -1378,6 +1379,7 @@ document.querySelectorAll('.opt').forEach(b=>b.addEventListener('click',()=>{
  p.mode=m;savePrefs();renderSettings();renderGreeting();
 }));
 function doLogout(){
+ window.moneraSyncLeave?.();
  const wasAdm=!!admToken||!!(me&&me.id==='admin');
  const tk=userToken();
  if(SERVER&&tk)unsubscribeServer(tk);
@@ -1890,7 +1892,7 @@ function adminCalc(){
  if(!me||me.id!==(admUser?.id||'admin')){
   me=admUser||ADMIN_USER;loadPrefs();applyRateLock();
   document.body.classList.remove('locked');
-  renderGreeting();renderSettings();render();startRate();
+  renderGreeting();renderSettings();render();startRate();window.moneraSyncEnter?.();
  }
  window.scrollTo(0,0);
 }
@@ -2004,7 +2006,7 @@ function closeHist(){histSheet.classList.remove('open')}
 $('openHist').addEventListener('click',openHist);
 $('closeHist').addEventListener('click',closeHist);
 histSheet.addEventListener('click',e=>{if(e.target===histSheet)closeHist()});
-$('histClear').addEventListener('click',()=>{if(confirm('Удалить всю историю на этом устройстве?')){histSave([]);renderHist()}});
+$('histClear').addEventListener('click',()=>{if(confirm('Удалить всю историю аккаунта на всех устройствах?')){histSave([]);renderHist()}});
 
 /* дата и время записи: авто (реальное время) или вручную */
 const RT_KEY='monera_rt_mode';
@@ -2058,7 +2060,7 @@ const tgTokenNow=()=>document.body.classList.contains('admin')?admToken:(admUser
 const tgReq=(path,body)=>api('/telegram/'+path,{timeout:path==='signal-test'?45000:15000,token:tgTokenNow(),...(body===undefined?{}:{method:'POST',body})});
 const tgError=r=>({token_missing:'Добавьте TELEGRAM_BOT_TOKEN в Render.',bot_invalid:'Telegram не принял токен.',bot_has_webhook:'Используйте отдельного бота без webhook.',unauthorized:'Войдите повторно.',not_connected:'Сначала подключите Telegram.',telegram_failed:'Telegram не принял сообщение.',invalid_signal:'Проверьте цену, сумму, банки и тихие часы.',rates_unavailable:'Свежие курсы Binance недоступны.'}[r.data?.error]||'Не удалось выполнить запрос.');
 function tgText(it){return '#заметки\n'+histHead(it)+(histSub(it)?'\n'+histSub(it):'')+'\n🕒 '+fmtTg(it.ts)+(it.who?'\n👤 '+it.who:'')+'\n\n'+it.text}
-async function tgNotify(it){if(!tgConnected)return;const r=await tgReq('note',{text:tgText(it).slice(0,4000)});if(!r.ok){showToast('Telegram: заметка не отправлена');return}const all=histLoad(),x=all.find(y=>y.id===it.id);if(x){x.tg=r.data.message_id;histSave(all)}it.tg=r.data.message_id}
+async function tgNotify(it){if(!tgConnected)return;const owner=me?.id;const r=await tgReq('note',{text:tgText(it).slice(0,4000)});if(!r.ok){showToast('Telegram: заметка не отправлена');return}if(me?.id!==owner)return;const all=histLoad(),x=all.find(y=>y.id===it.id);if(x){x.tg=r.data.message_id;histSave(all)}it.tg=r.data.message_id}
 function tgSync(it){if(tgConnected&&it?.tg)tgReq('edit',{message_id:it.tg,text:tgText(it).slice(0,4000)})}
 async function regRead(){return null} // legacy registry disabled; never exposes other users' chats
 async function regUpdate(){return false}
@@ -2074,7 +2076,7 @@ function renderTgUser(){
 }
 async function loadTgCfg(){
  const auth=tgTokenNow();if(!auth||tgBusy)return;tgBusy=true;
- try{const r=await tgReq('status');if(auth!==tgTokenNow())return;if(!r.ok){if(r.status===401){tgGlobal=null;tgConnected=false;tgRegMap={};closeEdit();doLogout();renderTgUser();$('err').textContent='Сессия завершена. Войдите повторно.'}return}tgOwner=auth;tgGlobal=r.data.enabled?{bot:r.data.bot}:null;tgConnected=!!r.data.connected;tgSupport=!!r.data.support;if(tgConnected)tgPendingUntil=0;tgRegMap=r.data.links||{};tgSignalCount=r.data.signalCount||0;renderTgUser();if(admToken){renderTg();renderTgReg()}}finally{tgBusy=false}
+ try{const r=await tgReq('status');if(auth!==tgTokenNow())return;if(!r.ok){if(r.status===401){tgGlobal=null;tgConnected=false;tgRegMap={};const v=await api('/me',{token:userToken()||auth});if(auth!==tgTokenNow())return;window.moneraDenied?.(v.data?.error==='blocked'?'blocked':v.data?.error==='pending'?'pending':'session');renderTgUser();}return}tgOwner=auth;tgGlobal=r.data.enabled?{bot:r.data.bot}:null;tgConnected=!!r.data.connected;tgSupport=!!r.data.support;if(tgConnected)tgPendingUntil=0;tgRegMap=r.data.links||{};tgSignalCount=r.data.signalCount||0;renderTgUser();if(admToken){renderTg();renderTgReg()}}finally{tgBusy=false}
 }
 async function tgOpenBot(){const w=window.open('about:blank','_blank');const r=await tgReq('connect',{});if(!r.ok){if(w)w.close();showToast(tgError(r));return}tgPendingUntil=Date.now()+600000;renderTgUser();if(w){w.opener=null;w.location.href=r.data.url}else location.href=r.data.url}
 $('tgConnect').addEventListener('click',tgOpenBot);$('tgBannerBtn').addEventListener('click',tgOpenBot);
@@ -2178,7 +2180,7 @@ if(SERVER){
  if(tk&&new URLSearchParams(location.search).get('google')!=='done'){
   api('/me',{token:tk}).then(r=>{
    if(r.ok&&r.data&&r.data.user)enter(r.data.user);
-   else{if(r.status===401)store.del('monera_token');$('pw').focus()}
+   else{if(r.data?.error==='blocked'||r.data?.error==='pending')window.moneraDenied?.(r.data.error);if(r.status===401)store.del('monera_token');$('pw').focus()}
   });
  }else $('pw').focus();
 }else usersReady.then(()=>{
@@ -2702,7 +2704,7 @@ function tradeArt(good){
   shot={key:shotKey(),r};render();histAuto();window.fxPlay();
  });
  sw.addEventListener('click',()=>{if(manualOn())store.set('monera_manual','off');else store.del('monera_manual');shot=null;paint();render()});
- $('tgBox').before(sw);paint();
+ $('tgBox').before(sw);paint();window.addEventListener('monera-prefs-sync',paint);
 })();
 </script>
 <script>
@@ -2860,10 +2862,86 @@ $('histXls').addEventListener('click',()=>{
  const wrap=document.querySelector('.hbtns'),anchor=$('openSettings');if(!wrap||!anchor)return;
  const b=document.createElement('button');b.type='button';b.id='hideSums';b.className='iconbtn';b.style.width='44px';
  const apply=h=>{document.body.classList.toggle('hide-sums',h);b.innerHTML=h?off:eye;b.setAttribute('aria-pressed',h?'true':'false');b.setAttribute('aria-label',h?'Показать суммы':'Скрыть суммы');b.title=b.getAttribute('aria-label')};
- let hid=store.get(key)==='1';apply(hid);
+ let hid=store.get(key)==='1';apply(hid);window.addEventListener('monera-prefs-sync',()=>{hid=store.get(key)==='1';apply(hid)});
  b.addEventListener('click',()=>{hid=!hid;store.set(key,hid?'1':'0');apply(hid)});
  wrap.insertBefore(b,anchor);
 })();
+</script>
+<script>
+(()=>{
+const raw={get:store.get.bind(store),set:store.set.bind(store),del:store.del.bind(store)};
+const keys=new Set(['monera_banks','monera_rt_mode','monera_manual','monera_animals','monera_hide_sums']);
+let active=null,busy=false,timer=null,applying=false;
+const read=(k,d)=>{try{return JSON.parse(raw.get(k)||'null')??d}catch{return d}};
+const scoped=(uid,k)=>'monera_sync_setting_'+uid+'_'+k;
+const queueKey=uid=>'monera_sync_outbox_'+uid;
+const out=uid=>read(queueKey(uid),{changes:[],settings:{}});
+const write=(uid,q)=>raw.set(queueKey(uid),JSON.stringify(q));
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+function dirty(uid,fn){const q=out(uid);fn(q);write(uid,q);schedule();}
+function schedule(){clearTimeout(timer);timer=setTimeout(sync,1000)}
+function diff(a,b){const old=new Map(a.map(x=>[x.id,x])),next=new Map(b.map(x=>[x.id,x])),changes=[];
+ for(const [id,x] of next){const before=old.get(id),patch={};for(const k of new Set([...Object.keys(before||{}),...Object.keys(x)])){if(k!=='id'&&!eq(before?.[k],x[k]))patch[k]=x[k]??null;}if(Object.keys(patch).length)changes.push({id,create:!before,patch});}
+ for(const id of old.keys())if(!next.has(id))changes.push({id,remove:true});return changes;}
+function compact(list){const m=new Map();for(const c of list){const old=m.get(c.id);m.set(c.id,c.remove?c:{id:c.id,create:!!(c.create||old?.create),patch:{...(!old?.remove?old?.patch:{}),...c.patch}});}return [...m.values()]}
+store.get=k=>keys.has(k)&&me?raw.get(scoped(me.id,k)):raw.get(k);
+store.set=(k,v)=>{
+ const uid=me?.id;if(!uid){raw.set(k,v);return;}if(applying){if(keys.has(k))raw.set(scoped(uid,k),v);else raw.set(k,v);return;}
+ if(keys.has(k)){raw.set(scoped(uid,k),v);dirty(uid,q=>q.settings[k]=v);return;}
+ if(k==='monera_hist_'+uid){const changes=diff(read(k,[]),JSON.parse(v));raw.set(k,v);if(changes.length)dirty(uid,q=>q.changes=compact([...q.changes,...changes]));return;}
+ raw.set(k,v);if(k==='monera_prefs')dirty(uid,q=>q.settings.pref=JSON.stringify(prefs[uid]||{}));
+};
+store.del=k=>{if(me&&keys.has(k)){raw.del(scoped(me.id,k));dirty(me.id,q=>q.settings[k]=null)}else raw.del(k)};
+const info=document.createElement('div');info.style.cssText='font-size:12px;text-align:center;padding:8px;color:var(--muted,#888)';info.setAttribute('role','status');$('histList').before(info);
+function status(t){info.textContent=t;}
+function applySettings(uid,settings){
+ for(const [k,v] of Object.entries(settings)){if(k==='pref'){if(v!==null){try{prefs[uid]=JSON.parse(v);raw.set('monera_prefs',JSON.stringify(prefs))}catch{}}}else if(keys.has(k)){if(v===null)raw.del(scoped(uid,k));else raw.set(scoped(uid,k),v);}}
+ let bk=read(scoped(uid,'monera_banks'),{});$('bankFrom').value=bk.from||'';$('bankTo').value=bk.to||'';rtManual=store.get('monera_rt_mode')==='manual';rtPaint();
+ document.body.classList.toggle('hide-sums',store.get('monera_hide_sums')==='1');
+ window.dispatchEvent(new Event('monera-prefs-sync'));
+ renderGreeting();renderSettings();
+}
+function mergeLocal(history,changes){const m=new Map(history.map(x=>[x.id,x]));for(const c of changes){if(c.remove)m.delete(c.id);else if(m.has(c.id)||c.create){const x={...m.get(c.id),id:c.id};for(const [k,v] of Object.entries(c.patch)){if(v===null)delete x[k];else x[k]=v}m.set(c.id,x)}}return [...m.values()].sort((a,b)=>b.ts-a.ts).slice(0,200)}
+async function sync(){
+ if(busy||!active||me?.id!==active.uid)return;const a=active,uid=a.uid,tk=a.token;if(!tk)return;busy=true;
+ try{
+  const q=out(uid),batch={changes:q.changes,settings:q.settings},has=batch.changes.length||Object.keys(batch.settings).length;
+  status(has?'Сохранение в облаке…':'Проверка синхронизации…');
+  const r=await api('/sync',{token:tk,...(has?{method:'POST',body:batch}:{})});
+  if(active!==a)return;
+  if(r.data?.error==='blocked'||r.data?.error==='pending'){window.moneraDenied(r.data.error);return;}
+  if(r.status===401){window.moneraDenied('session');return;}
+  if(!r.ok){status('Не синхронизировано — данные остаются на устройстве. Повторим автоматически.');return;}
+  const current=out(uid); // changes queued during the request remain pending
+  const remaining={changes:current.changes.filter(c=>!batch.changes.some(x=>eq(x,c))),settings:Object.fromEntries(Object.entries(current.settings).filter(([k,v])=>!Object.hasOwn(batch.settings,k)||!eq(batch.settings[k],v)))};
+  write(uid,remaining);const history=mergeLocal(r.data.history||[],remaining.changes),hk='monera_hist_'+uid,changed=!eq(read(hk,[]),history);
+  applying=true;try{raw.set(hk,JSON.stringify(history));applySettings(uid,{...r.data.settings,...remaining.settings});}finally{applying=false;}
+  if(changed&&histSheet.classList.contains('open')&&!['INPUT','TEXTAREA'].includes(document.activeElement?.tagName))renderHist();
+  status(remaining.changes.length||Object.keys(remaining.settings).length?'Есть несохранённые изменения':'Синхронизировано · '+new Date().toLocaleTimeString('ru-RU'));
+ }finally{busy=false;if(active&&active!==a)schedule();}
+}
+window.moneraSyncEnter=()=>{
+ if(!me||!(userToken()||admToken))return;const uid=me.id;active={uid,token:userToken()||admToken};
+ // migrate only records already associated with this account, never another user's shared settings
+ if(!raw.get('monera_sync_migrated_'+uid)){
+  const old=read('monera_hist_'+uid,[]);dirty(uid,q=>{q.changes=compact([...diff([],old),...q.changes]);if(prefs[uid])q.settings.pref=JSON.stringify(prefs[uid]);});raw.set('monera_sync_migrated_'+uid,'1');
+ }
+ applying=true;try{applySettings(uid,{})}finally{applying=false}schedule();
+};
+window.moneraSyncLeave=()=>{active=null;clearTimeout(timer);clearTimeout(histTimer);histTimer=null;shot=null;for(const id of ['rub','bank','fact','usd','bankFrom','bankTo','rtInput']){if($(id))$(id).value='';}};
+window.moneraDenied=(reason)=>{
+ const blocked=reason==='blocked',pending=reason==='pending';window.moneraSyncLeave();clearTimeout(histTimer);histTimer=null;
+ store.del('monera_token');store.del('monera_session');me=null;admToken=null;admUser=null;admList=[];
+ document.body.classList.remove('admin','is-admin');document.body.classList.add('locked');document.querySelectorAll('.open').forEach(e=>e.classList.remove('open'));
+ $('pw').value='';$('err').textContent=blocked?'Аккаунт заблокирован администрацией.':pending?'Аккаунт ожидает одобрения администрацией.':'Сессия завершена. Войдите снова.';
+ let d=document.getElementById('accountDeniedDialog');if(!d){d=document.createElement('dialog');d.id='accountDeniedDialog';d.style.cssText='border:1px solid #555;border-radius:18px;padding:24px;width:min(360px,90vw);background:#20242a;color:#fff;text-align:center;z-index:2147483647';document.body.append(d);}
+ d.replaceChildren();const title=document.createElement('h2'),text=document.createElement('p'),btn=document.createElement('button');title.textContent=blocked?'⛔ Аккаунт заблокирован':pending?'Ожидание одобрения':'Сессия завершена';text.textContent=blocked?'Ваш аккаунт заблокирован администрацией. Для восстановления доступа обратитесь к администратору.':pending?'Дождитесь одобрения вашей регистрации администратором.':'Войдите повторно для продолжения.';btn.textContent='Понятно';btn.className='btn';btn.onclick=()=>d.close();d.append(title,text,btn);if(!d.open)d.showModal();
+};
+// Poll active sessions, including delegated admins, even when no changes are pending.
+async function check(){if(document.hidden)return;if(active){sync();return;}const tk=userToken();if(!tk||!admUser)return;const r=await api('/me',{token:tk});if(userToken()!==tk)return;if(r.data?.error==='blocked'||r.data?.error==='pending')window.moneraDenied(r.data.error);else if(r.status===401)window.moneraDenied('session');}
+setInterval(check,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()});window.addEventListener('online',check);
+})();
+
 </script>
 <script>
 (()=>{
@@ -2876,7 +2954,7 @@ $('openSettings').addEventListener('click',googleStatus);
 async function action(name){const u=admList.find(x=>x.id===editId);if(!u)return;if(!confirm('Подтвердить действие для '+u.first+' '+u.last+'?'))return;const r=await api('/admin/account',{method:'POST',token:admToken,body:{id:u.id,action:name}});if(!r.ok){$('eErr').textContent='Ошибка: '+(r.data?.error||r.status);return;}admList=r.data.users;renderAdmin();closeEdit();}
 $('eBlock').onclick=()=>action(admList.find(x=>x.id===editId)?.blocked?'unblock':'block');$('eRole').onclick=()=>action(admList.find(x=>x.id===editId)?.admin?'revoke_admin':'grant');$('eRevoke').onclick=()=>action('logout');$('eUnlink').onclick=()=>action('unlink_google');
 $('admAudit').onclick=async()=>{const r=await api('/admin/audit',{token:admToken}),box=$('auditList');box.textContent=r.ok?(r.data.events.map(e=>new Date(e.ts).toLocaleString('ru-RU')+' · '+e.actor+' · '+e.action+' · '+e.target).join('\n')||'Записей пока нет.'):'Не удалось получить журнал.';};
-const q=new URLSearchParams(location.search),result=q.get('google');if(result){q.delete('google');history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));if(result==='done'){api('/auth/google/finish',{method:'POST',body:{}}).then(async r=>{if(r.ok)await acceptLogin(r.data);else show('Вход не завершён. Попробуйте снова.');});}else if(result==='linked'){setTimeout(()=>show(labels.linked),1500);}else show(labels[result]||'Ошибка Google.');}googleStatus();
+const q=new URLSearchParams(location.search),result=q.get('google');if(result){q.delete('google');history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));if(result==='done'){api('/auth/google/finish',{method:'POST',body:{}}).then(async r=>{if(r.ok)await acceptLogin(r.data);else show('Вход не завершён. Попробуйте снова.');});}else if(result==='linked'){setTimeout(()=>show(labels.linked),1500);}else if(result==='blocked'||result==='pending')window.moneraDenied?.(result);else show(labels[result]||'Ошибка Google.');}googleStatus();
 })();
 </script>
 </body>
