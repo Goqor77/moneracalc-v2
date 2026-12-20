@@ -119,7 +119,7 @@ async function admin(env, request, url, ctx) {
     let pk = ex ? ex.pk : undefined, lh = ex ? ex.lh : undefined;
     const pw = typeof b.password === 'string' ? b.password : '';
     if (pw.trim() !== '' || !ex) {
-      if (pw.trim().length < 8 || pw.length > 100) return json(env, { error: 'short_password' }, 400);
+      if (pw.trim().length < 4 || pw.length > 100) return json(env, { error: 'short_password' }, 400);
       const npk = await pwKey(env, pw), nlh = await legacyKey(pw);
       const adm = env.ADMIN_PASSWORD && norm(pw) === norm(env.ADMIN_PASSWORD);
       const dup = db.users.some(x => x !== ex && ((x.pk && safeEq(x.pk, npk)) || (x.lh && safeEq(x.lh, nlh))));
