@@ -20,7 +20,7 @@ const server=http.createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://localhost');
  if(url.pathname==='/health'){let db=false;if(configured)try{await env.DB.get('db','json');db=true}catch{}return reply(res,configured&&db?200:503,{ok:configured&&db,configured,database:db});}
  if(req.method==='GET'&&Object.hasOwn(files,url.pathname)){const f=files[url.pathname];res.writeHead(200,{'content-type':mime[f.split('.').pop()],'cache-control':'no-cache','x-content-type-options':'nosniff'});return res.end(await readFile(root+f));}
- if(!/^\/(login|me|rate|admin\/|messages|push\/)/.test(url.pathname))return reply(res,404,{error:'not_found'});
+ if(!/^\/(login|me|rate|admin\/|messages|telegram\/|push\/)/.test(url.pathname))return reply(res,404,{error:'not_found'});
  if(!configured)return reply(res,503,{error:'not_configured'});
  const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1024*1024)return reply(res,413,{error:'too_large'});chunks.push(chunk)}
  let body=Buffer.concat(chunks);const h=new Headers();for(const [k,v] of Object.entries(req.headers))if(v!==undefined)h.set(k,Array.isArray(v)?v.join(', '):v);

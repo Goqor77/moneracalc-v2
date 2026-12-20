@@ -1,3 +1,4 @@
+import {telegramRoutes} from './telegram.mjs';
 /* Monera: сервер пользователей и курса (Cloudflare Worker + KV)
    Нужно: KV-привязка с именем DB, секреты APP_SECRET и ADMIN_PASSWORD.
    Необязательно: переменная ALLOWED_ORIGIN (например, https://имя.github.io). */
@@ -119,7 +120,7 @@ async function admin(env, request, url, ctx) {
     let pk = ex ? ex.pk : undefined, lh = ex ? ex.lh : undefined;
     const pw = typeof b.password === 'string' ? b.password : '';
     if (pw.trim() !== '' || !ex) {
-      if (pw.trim().length < 4 || pw.length > 100) return json(env, { error: 'short_password' }, 400);
+      if (pw.trim().length < 8 || pw.length > 100) return json(env, { error: 'short_password' }, 400);
       const npk = await pwKey(env, pw), nlh = await legacyKey(pw);
       const adm = env.ADMIN_PASSWORD && norm(pw) === norm(env.ADMIN_PASSWORD);
       const dup = db.users.some(x => x !== ex && ((x.pk && safeEq(x.pk, npk)) || (x.lh && safeEq(x.lh, nlh))));
@@ -333,12 +334,14 @@ async function rate(env) {
   return json(env, { error: 'unavailable' }, 502);
 }
 
+const telegram=telegramRoutes({json,readToken,getDb});
 export default {
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
     if (!env.DB || !env.APP_SECRET) return json(env, { error: 'not_configured' }, 500);
     const url = new URL(request.url);
     try {
+      if (url.pathname.startsWith('/telegram/')) return await telegram(env,request,url);
       if (url.pathname === '/login' && request.method === 'POST') return await login(env, request);
       if (url.pathname === '/me' && request.method === 'GET') {
         const tk = await readToken(env, request);
