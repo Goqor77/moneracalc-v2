@@ -1,3 +1,5 @@
+import {timingSafeEqual} from 'node:crypto';
+import {rates,history,tick,telegramCall} from './p2p.mjs';
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -19,6 +21,16 @@ function reply(res,status,obj){res.writeHead(status,{'content-type':'application
 const server=http.createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://localhost');
  if(url.pathname==='/health'){let db=false;if(configured)try{await env.DB.get('db','json');db=true}catch{}return reply(res,configured&&db?200:503,{ok:configured&&db,configured,database:db});}
+ if(url.pathname==='/jobs/p2p'&&req.method==='POST'){
+  const secret=env.P2P_CRON_SECRET||'',got=String(req.headers.authorization||'');const expected='Bearer '+secret;
+  if(secret.length<32||Buffer.byteLength(got)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(got),Buffer.from(expected)))return reply(res,403,{error:'forbidden'});
+  if(!configured)return reply(res,503,{error:'not_configured'});
+  try{return reply(res,200,{ok:true,...await serial(()=>tick(env,telegramCall(env.TELEGRAM_BOT_TOKEN?.trim())))})}catch{return reply(res,502,{error:'rates_or_database_unavailable'})}
+ }
+ if(req.method==='GET'&&['/p2p.json','/rate-history.json'].includes(url.pathname)){
+  if(!configured)return reply(res,503,{error:'not_configured'});
+  try{return reply(res,200,url.pathname==='/p2p.json'?await rates(env):await history(env))}catch{return reply(res,502,{error:'rates_unavailable'})}
+ }
  if(req.method==='GET'&&Object.hasOwn(files,url.pathname)){const f=files[url.pathname];res.writeHead(200,{'content-type':mime[f.split('.').pop()],'cache-control':'no-cache','x-content-type-options':'nosniff'});return res.end(await readFile(root+f));}
  if(!/^\/(login|me|rate|admin\/|messages|telegram\/|push\/)/.test(url.pathname))return reply(res,404,{error:'not_found'});
  if(!configured)return reply(res,503,{error:'not_configured'});

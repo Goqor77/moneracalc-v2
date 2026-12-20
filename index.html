@@ -922,7 +922,7 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
    <button class="ghost" id="tgCopy" type="button">Скопировать tg.json</button>
    <button class="ghost" id="tgPubCheck" type="button">Проверить, видят ли пользователи</button>
    <button class="out" id="tgOff" type="button">Выключить для всех</button>
-   <p class="hint" style="margin-top:10px">Токен хранится только в Render (TELEGRAM_BOT_TOKEN). Каждый пользователь подключает свой чат в настройках. Фото и автоматические сигналы пока недоступны.</p>
+   <p class="hint" style="margin-top:10px">Токен хранится только в Render (TELEGRAM_BOT_TOKEN). Каждый пользователь подключает свой чат в настройках. Фото пока недоступны. Автоматические сигналы требуют расписания на сервере.</p>
   </div>
   <div class="card adm-card" id="admTgUsers">
    <p class="cap">Подключены к боту</p>
@@ -1286,6 +1286,7 @@ const API_BASE=location.origin;
    чтобы сайту не нужна была пересборка на Cloudflare. Если GitHub недоступен, берём файл с самого сайта. */
 const DATA_RAW='https://raw.githubusercontent.com/goqor77/moneracalc/main/';
 async function fetchData(name){
+ if(name==='p2p.json'||name==='rate-history.json')return fetch(name+'?t='+Date.now(),{cache:'no-store'});
  try{const r=await fetch(DATA_RAW+name+'?t='+Date.now(),{cache:'no-store'});if(r.ok)return r}catch(e){}
  return fetch(name+'?t='+Date.now(),{cache:'no-store'});
 }
@@ -1294,7 +1295,7 @@ if(SERVER)document.body.classList.add('srv');
 async function api(path,opts={}){
  const h={'content-type':'application/json'};
  if(opts.token)h.authorization='Bearer '+opts.token;
- const ac=new AbortController(),t=setTimeout(()=>ac.abort(),15000);
+ const ac=new AbortController(),t=setTimeout(()=>ac.abort(),opts.timeout||15000);
  try{
   const r=await fetch(API_BASE.replace(/\/$/,'')+path,{method:opts.method||'GET',headers:h,body:opts.body?JSON.stringify(opts.body):undefined,signal:ac.signal,cache:'no-store'});
   let j=null;try{j=await r.json()}catch(e){}
@@ -2040,12 +2041,12 @@ window.addEventListener('pagehide',()=>{if(histTimer)histAuto()});
 /* Telegram: credentials and chat links are managed on the server. */
 const TG_CFG='monera_tg_cfg',TG_PEND='monera_tg_pending';
 try{store.del(TG_CFG);store.del(TG_PEND)}catch{}
-let tgGlobal=null,tgRegMap={},regAlerts={},regNote=null,tgConnected=false,tgSupport=false,tgPendingUntil=0,tgBusy=false,tgOwner='';
+let tgGlobal=null,tgRegMap={},regAlerts={},regNote=null,tgConnected=false,tgSupport=false,tgPendingUntil=0,tgBusy=false,tgOwner='',tgSignalCount=0;
 const regClean=t=>String(t).replace(/[|\n\r]/g,' ').trim();
 const tgChatKey=()=>'monera_tgchat_'+(me?me.id:'x');
 const tgTokenNow=()=>admToken||userToken();
-const tgReq=(path,body)=>api('/telegram/'+path,{token:tgTokenNow(),...(body===undefined?{}:{method:'POST',body})});
-const tgError=r=>({token_missing:'Добавьте TELEGRAM_BOT_TOKEN в Render.',bot_invalid:'Telegram не принял токен.',bot_has_webhook:'Используйте отдельного бота без webhook.',unauthorized:'Войдите повторно.',not_connected:'Сначала подключите Telegram.',telegram_failed:'Telegram не принял сообщение.'}[r.data?.error]||'Не удалось выполнить запрос.');
+const tgReq=(path,body)=>api('/telegram/'+path,{timeout:path==='signal-test'?45000:15000,token:tgTokenNow(),...(body===undefined?{}:{method:'POST',body})});
+const tgError=r=>({token_missing:'Добавьте TELEGRAM_BOT_TOKEN в Render.',bot_invalid:'Telegram не принял токен.',bot_has_webhook:'Используйте отдельного бота без webhook.',unauthorized:'Войдите повторно.',not_connected:'Сначала подключите Telegram.',telegram_failed:'Telegram не принял сообщение.',invalid_signal:'Проверьте цену, сумму, банки и тихие часы.',rates_unavailable:'Свежие курсы Binance недоступны.'}[r.data?.error]||'Не удалось выполнить запрос.');
 function tgText(it){return '#заметки\n'+histHead(it)+(histSub(it)?'\n'+histSub(it):'')+'\n🕒 '+fmtTg(it.ts)+(it.who?'\n👤 '+it.who:'')+'\n\n'+it.text}
 async function tgNotify(it){if(!tgConnected)return;const r=await tgReq('note',{text:tgText(it).slice(0,4000)});if(!r.ok){showToast('Telegram: заметка не отправлена');return}const all=histLoad(),x=all.find(y=>y.id===it.id);if(x){x.tg=r.data.message_id;histSave(all)}it.tg=r.data.message_id}
 function tgSync(it){if(tgConnected&&it?.tg)tgReq('edit',{message_id:it.tg,text:tgText(it).slice(0,4000)})}
@@ -2063,7 +2064,7 @@ function renderTgUser(){
 }
 async function loadTgCfg(){
  const auth=tgTokenNow();if(!auth||tgBusy)return;tgBusy=true;
- try{const r=await tgReq('status');if(auth!==tgTokenNow())return;if(!r.ok){if(r.status===401){tgGlobal=null;tgConnected=false;tgRegMap={};renderTgUser()}return}tgOwner=auth;tgGlobal=r.data.enabled?{bot:r.data.bot}:null;tgConnected=!!r.data.connected;tgSupport=!!r.data.support;if(tgConnected)tgPendingUntil=0;tgRegMap=r.data.links||{};renderTgUser();if(admToken){renderTg();renderTgReg()}}finally{tgBusy=false}
+ try{const r=await tgReq('status');if(auth!==tgTokenNow())return;if(!r.ok){if(r.status===401){tgGlobal=null;tgConnected=false;tgRegMap={};renderTgUser()}return}tgOwner=auth;tgGlobal=r.data.enabled?{bot:r.data.bot}:null;tgConnected=!!r.data.connected;tgSupport=!!r.data.support;if(tgConnected)tgPendingUntil=0;tgRegMap=r.data.links||{};tgSignalCount=r.data.signalCount||0;renderTgUser();if(admToken){renderTg();renderTgReg()}}finally{tgBusy=false}
 }
 async function tgOpenBot(){const w=window.open('about:blank','_blank');const r=await tgReq('connect',{});if(!r.ok){if(w)w.close();showToast(tgError(r));return}tgPendingUntil=Date.now()+600000;renderTgUser();if(w){w.opener=null;w.location.href=r.data.url}else location.href=r.data.url}
 $('tgConnect').addEventListener('click',tgOpenBot);$('tgBannerBtn').addEventListener('click',tgOpenBot);
@@ -2077,7 +2078,7 @@ async function configTg(enabled){const r=await tgReq('config',{enabled});if(!r.o
 $('tgSave').addEventListener('click',()=>configTg(true));$('tgOff').addEventListener('click',()=>configTg(false));
 async function tgCheckPublished(){await loadTgCfg()}
 $('tgPubCheck').addEventListener('click',tgCheckPublished);
-function renderTgReg(){const box=$('tgUserList'),sel=$('tgSendTo'),prev=sel.value;box.textContent='';sel.textContent='';const o=document.createElement('option');o.value='all';o.textContent='Всем подключённым';sel.append(o);for(const u of [{id:'admin',first:'Админ',last:''},...admList]){const row=document.createElement('p'),link=tgRegMap[u.id];row.textContent=u.first+' '+u.last+' — '+(link?'✓ подключён'+(link.tg?' @'+link.tg:''):'не подключён');box.append(row);if(link&&u.id!=='admin'){const o=document.createElement('option');o.value=u.id;o.textContent=u.first+' '+u.last;sel.append(o)}}if([...sel.options].some(x=>x.value===prev))sel.value=prev;$('tgRegState').textContent='Подключено: '+Object.keys(tgRegMap).filter(x=>x!=='admin').length+' из '+admList.length;$('alSummary').textContent='Автоматические сигналы пока не перенесены.'}
+function renderTgReg(){const box=$('tgUserList'),sel=$('tgSendTo'),prev=sel.value;box.textContent='';sel.textContent='';const o=document.createElement('option');o.value='all';o.textContent='Всем подключённым';sel.append(o);for(const u of [{id:'admin',first:'Админ',last:''},...admList]){const row=document.createElement('p'),link=tgRegMap[u.id];row.textContent=u.first+' '+u.last+' — '+(link?'✓ подключён'+(link.tg?' @'+link.tg:''):'не подключён');box.append(row);if(link&&u.id!=='admin'){const o=document.createElement('option');o.value=u.id;o.textContent=u.first+' '+u.last;sel.append(o)}}if([...sel.options].some(x=>x.value===prev))sel.value=prev;$('tgRegState').textContent='Подключено: '+Object.keys(tgRegMap).filter(x=>x!=='admin').length+' из '+admList.length;$('alSummary').textContent='Активных сигналов: '+tgSignalCount}
 async function refreshTgReg(){await loadTgCfg();renderTgReg()}
 $('tgRegRefresh').addEventListener('click',refreshTgReg);
 $('tgSendBtn').addEventListener('click',async()=>{const b=$('tgSendBtn'),st=$('tgSendState'),text=$('tgSendText').value.trim(),to=$('tgSendTo').value;if(!text){st.textContent='Введите текст.';return}const targets=to==='all'?Object.keys(tgRegMap).filter(x=>x!=='admin'):[to];b.disabled=true;let n=0;try{for(const target of targets){const r=await tgReq('broadcast',{target,text});if(r.ok)n++}st.textContent='Отправлено: '+n+' из '+targets.length;if(n===targets.length&&n)$('tgSendText').value=''}finally{b.disabled=false}});
@@ -2231,7 +2232,7 @@ if(SERVER){
 (()=>{
  const make=()=>{
   const b=document.createElement('button');b.type='button';b.className='upd';
-  b.innerHTML='<i aria-hidden="true">↻</i><span><b>Обновить приложение</b><small>Очистить кэш и загрузить свежие файлы · версия 18.12-д</small></span>';
+  b.innerHTML='<i aria-hidden="true">↻</i><span><b>Обновить приложение</b><small>Очистить кэш и загрузить свежие файлы · версия 21.12-p2p</small></span>';
   b.addEventListener('click',async()=>{
    const sm=b.querySelector('small'),step=t=>{sm.textContent=t};
    b.disabled=true;b.classList.add('go');
@@ -2404,7 +2405,7 @@ if(SERVER){
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(poll,500)});
  setTimeout(poll,2500);
 })();
-/* сигнал по курсу P2P: порог хранится в закреплённом списке бота, проверяет GitHub Actions */
+/* Сигнал P2P: серверная привязка Telegram и Supabase */
 (()=>{
  const box=document.createElement('div');box.style.display='none';
  box.innerHTML='<label class="lbl" for="alPrice" hidden>Сигнал по курсу P2P</label><div class="alsec"><h4><i>1</i>Цена</h4><div class="fld big"><button type="button" class="stp" id="alMinus" aria-label="Уменьшить на 1">−</button><input class="txt" id="alPrice" type="text" inputmode="decimal" placeholder="366"><em>AMD</em><button type="button" class="stp" id="alPlus" aria-label="Увеличить на 1">+</button></div><p class="hintline" id="alBest"></p></div><div class="alsec"><h4><i>2</i>Фильтры <small>необязательно</small></h4><div class="fld"><input class="txt" id="alAmount" type="text" inputmode="numeric" placeholder="например, 20 000"><em>AMD</em></div><div class="qpick" id="alQuick"><button type="button" data-v="10000">10 000</button><button type="button" data-v="20000">20 000</button><button type="button" data-v="50000">50 000</button><button type="button" data-v="100000">100 000</button></div><label class="swrow"><span>Учитывать максимум продавца<small>Скрывать, если моя сумма больше лимита</small></span><input type="checkbox" class="sw" id="alMax" checked></label><div class="bhead"><span class="flbl" id="alBCnt">Банки: любые</span><button type="button" class="lnk" id="alBClr" hidden>Снять все</button></div><div id="alBanks"></div></div><div class="alsec"><h4><i>3</i>Тихий режим <small>необязательно</small></h4><label class="swrow"><span>Сообщения без звука<small>Часы по Еревану. Выключатель ставит на паузу</small></span><input type="checkbox" class="sw" id="alQOn" checked></label><div class="alq" id="alQ"><select class="txt" id="alQFrom"><option value="">С —</option><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select><span>до</span><select class="txt" id="alQTo"><option value="">До —</option><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div></div><div class="alact"><button type="button" id="alSave" class="pri">Включить сигнал</button><button type="button" class="ghost" id="alOff" style="display:none">Выключить сигнал</button></div><p class="hintline" id="alState"></p>';
@@ -2418,7 +2419,7 @@ if(SERVER){
  fetchData('p2p.json').then(r=>r.ok?r.json():null).then(j=>{if(j&&j.buy&&j.buy[0]){if(!$('alPrice').value)$('alPrice').placeholder=String(Math.floor(j.buy[0].price))}}).catch(()=>0);
  $('alQOn').addEventListener('change',()=>$('alQ').classList.toggle('off',!$('alQOn').checked));
  const say=(t,c)=>{$('alState').textContent=t;$('alState').className='hintline '+(c||'')};
- const connected=()=>false;
+ const connected=()=>!!(me&&tgOwner===tgTokenNow()&&tgConnected&&tgGlobal);
  /* названия банков как в Binance P2P */
  const BANKS=['Ameriabank','ACBA Bank','Inecobank','IDBank','Evocabank','Ardshinbank','AraratBank','Unibank','ArmEconomBank','ConverseBank','AMIO Bank','Artsakhbank','Byblos Bank','Fast Bank','Idram','ArCA'];
  const paintBanks=sel=>{
@@ -2430,12 +2431,12 @@ if(SERVER){
   });
  };
  paintBanks([]);
- const paint=()=>{box.style.display=connected()?'':'none'};
+ const paint=()=>{box.style.display=connected()?'':'none';const no=$('rSigNo');if(no){no.hidden=connected();no.textContent=tgOwner!==tgTokenNow()?'Проверяем подключение Telegram…':'Подключите Telegram в настройках, чтобы получать сигналы.'}};
  const summary=a=>'Сигнал включён: цена не выше '+a.price+' AMD'+(a.amount?', сумма '+a.amount.toLocaleString('ru-RU')+' AMD'+(a.maxc===false?' (без проверки максимума)':''):'')+(a.banks.length?', банки: '+a.banks.join(', '):'')+(a.quiet?(a.qon===false?', тихий режим на паузе':', без звука '+a.quiet.replace('-',':00–')+':00'):'')+'.';
  const fill=async()=>{
   paint();if(!connected())return;
-  const cur=await regRead();if(!cur)return;
-  const a=regAlerts[me.id];
+  const auth=tgTokenNow();const cur=await tgReq('signal');if(auth!==tgTokenNow()||!connected())return;if(!cur.ok){say(tgError(cur),'bad');return}
+  const a=cur.data.signal;
   $('alPrice').value=a?String(a.price):'';$('alOff').style.display=a?'':'none';
   $('alAmount').value=a&&a.amount?String(a.amount):'';paintBanks(a?a.banks:[]);bc();$('alMax').checked=a?a.maxc!==false:true;$('alQOn').checked=a?a.qon!==false:true;$('alQ').classList.toggle('off',!$('alQOn').checked);{const m=a&&/^(\d+)-(\d+)$/.exec(a.quiet||'');$('alQFrom').value=m?m[1]:'';$('alQTo').value=m?m[2]:''}
   say(a?summary(a):'','ok');
@@ -2443,22 +2444,21 @@ if(SERVER){
  const save=async on=>{
   const v=Number(String($('alPrice').value).replace(',','.'));
   if(on&&!(v>0)){say('Введите цену, например 366.','bad');return}
-  if((($('alQFrom').value===''))!==(($('alQTo').value===''))){say('Выберите оба времени тихого режима: «с» и «до».','bad');return}
+  if(on&&(($('alQFrom').value==='')!==($('alQTo').value===''))){say('Выберите оба времени тихого режима: «с» и «до».','bad');return}
   const raw=$('alAmount').value.replace(/\s/g,'').replace(',','.'),amount=raw?Number(raw):0;
   if(on&&!(amount>=0)){say('Введите сумму цифрами, например 20000, или оставьте поле пустым.','bad');return}
   const qf=$('alQFrom').value,qt=$('alQTo').value,a={price:v,last:0,ts:0,rem:0,maxc:$('alMax').checked,qon:$('alQOn').checked,quiet:qf!==''&&qt!==''?qf+'-'+qt:'',amount,banks:[...$('alBanks').querySelectorAll('input:checked')].map(c=>c.value)};
   say('Сохраняю…');
   try{
-   if(!await regUpdate(()=>{if(on)regAlerts[me.id]=a;else delete regAlerts[me.id]}))throw 0;
+   const r=await tgReq('signal',{...a,enabled:on});if(!r.ok){say(tgError(r),'bad');return;}
    $('alOff').style.display=on?'':'none';
    say(on?summary(a):'Сигнал выключен.','ok');
   }catch(e){say('Не удалось сохранить. Попробуйте ещё раз.','bad')}
  };
  $('alSave').addEventListener('click',()=>save(true));
  $('alOff').addEventListener('click',()=>{$('alPrice').value='';$('alAmount').value='';bc();$('alMax').checked=true;$('alQOn').checked=true;$('alQ').classList.remove('off');$('alQFrom').value='';$('alQTo').value='';paintBanks([]);save(false)});
- $('openSettings').addEventListener('click',()=>setTimeout(fill,300));
  window.alFill=fill;
- const o=renderTgUser;renderTgUser=()=>{o();paint()};
+ let was=false,owner='';const o=renderTgUser;renderTgUser=()=>{o();paint();const c=connected(),t=tgTokenNow();if(c&&(!was||owner!==t)&&!$('rSig')?.hidden)fill();was=c;owner=t};
 })();
 /* аккуратная раскладка настроек */
 (()=>{
@@ -2511,47 +2511,16 @@ if(SERVER){
   }finally{busy=false}
  },1500);
 })();
-/* тестовая проверка сигнала по курсу */
+/* Тест сигнала выполняется на сервере, без токена в браузере. */
 (()=>{
- const body=$('alSave').parentElement;
- const wrap=document.createElement('div');wrap.className='altest';
- wrap.innerHTML='<button type="button" class="ghost" id="alTest">🧪 Тестовая проверка сигнала</button><div class="altest-r" id="alTestR" hidden></div>';
- body.after(wrap);
- const fmt=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2});
+ const wrap=document.createElement('div');wrap.className='altest';wrap.innerHTML='<button type="button" class="ghost" id="alTest">🧪 Тестовая проверка сигнала</button><div class="altest-r" id="alTestR" hidden></div>';$('alSave').parentElement.after(wrap);
  $('alTest').addEventListener('click',async()=>{
-  const btn=$('alTest'),out=$('alTestR');
-  btn.disabled=true;btn.textContent='Проверяю…';out.hidden=true;
-  try{
-   const r=await fetchData('p2p.json');
-   if(!r.ok)throw new Error('nofile');
-   const j=await r.json();
-   if(!j.buy||!j.buy[0])throw new Error('nodata');
-   const sum=Number($('alAmount').value.replace(/\s/g,'').replace(',','.'))||0;
-   const want=[...$('alBanks').querySelectorAll('input:checked')].map(c=>c.value.toLowerCase());
-   const best=j.buy.filter(x=>(!sum||(x.min<=sum&&!($('alMax').checked&&x.max>0&&sum>x.max)))&&(!want.length||(x.pay||[]).some(p=>want.includes(p.toLowerCase())))).sort((a,b)=>a.price-b.price)[0];
-   if(!best)throw new Error('nomatch');
-   const age=Math.max(0,Math.round((Date.now()-j.updated)/60000));
-   let limit=Number(String($('alPrice').value).replace(',','.'));
-   if(!(limit>0)){const cur=await regRead();limit=cur&&regAlerts[me.id]?regAlerts[me.id].price:0}
-   const hit=limit>0&&best.price<=limit;
-   const verdict=!(limit>0)?'Порог не задан':hit?'✅ Сигнал сработал бы сейчас':'⏳ Пока выше порога на '+fmt(best.price-limit)+' AMD';
-   const qf=$('alQFrom').value,qt=$('alQTo').value,qOn=$('alQOn').checked,hh=n=>String(n).padStart(2,'0')+':00';
-   const yh=new Date(Date.now()+4*3600e3).getUTCHours(),A=Number(qf),B=Number(qt);
-   const inWin=qf!==''&&qt!==''&&A!==B&&(A<B?yh>=A&&yh<B:yh>=A||yh<B);
-   const quietOn=qOn&&inWin;
-   const qline=qf===''||qt===''?'Тихий режим: не задан':!qOn?'Тихий режим: на паузе, сообщение придёт со звуком':inWin?'Тихий режим: сейчас активен ('+hh(A)+'–'+hh(B)+', Ереван), сообщение придёт без звука 🔕':'Тихий режим: сейчас не активен (действует '+hh(A)+'–'+hh(B)+', Ереван), сообщение придёт со звуком';
-   const chat=store.get(tgChatKey());
-   let sent='';
-   if(chat){
-    const s=await tgApi(tgGlobal.token,'sendMessage',{chat_id:chat,parse_mode:'HTML',disable_notification:quietOn,text:(quietOn?'🔕 ':'')+'🧪 <b>Тест сигнала по курсу</b>\n\nЛучшая цена покупки USDT: <b>'+fmt(best.price)+' AMD</b>\nВаш порог: '+(limit>0?'<b>'+fmt(limit)+' AMD</b>':'не задан')+'\nРезультат: '+verdict+'\n'+qline+'\n\nЭто проверка. Настоящий сигнал придёт сам, когда цена достигнет порога.'});
-    sent=s.ok?'Тестовое сообщение отправлено в Telegram ✓':'Не удалось отправить сообщение в Telegram.';
-   }else sent='Подключите Telegram, чтобы получить тестовое сообщение.';
-   out.innerHTML='<small>Лучшая цена покупки USDT</small><b>'+fmt(best.price)+' AMD</b><small>данные '+age+' мин назад</small><em class="'+(hit?'ok':'wait')+'">'+verdict+'</em><p>'+qline+'</p><p>'+sent+'</p>';
-   out.hidden=false;
-  }catch(e){
-   out.innerHTML='<p style="margin:0;color:var(--red)">'+(e.message==='nomatch'?'Сейчас нет объявлений под вашу сумму и банки.':e.message==='nofile'?'Файл курсов ещё не создан. Запустите «Monera P2P rates» во вкладке Actions на GitHub.':'Не удалось получить курс. Попробуйте позже.')+'</p>';
-   out.hidden=false;
-  }finally{btn.disabled=false;btn.textContent='🧪 Тестовая проверка сигнала'}
+  const btn=$('alTest'),out=$('alTestR');btn.disabled=true;btn.textContent='Проверяю…';out.hidden=true;
+  try{const qf=$('alQFrom').value,qt=$('alQTo').value;if((qf==='')!==(qt===''))throw Error('Выберите оба времени тихого режима.');
+   const a={price:Number($('alPrice').value.replace(',','.')),amount:Number($('alAmount').value.replace(/\s/g,'').replace(',','.')),banks:[...$('alBanks').querySelectorAll('input:checked')].map(c=>c.value),maxc:$('alMax').checked,qon:$('alQOn').checked,quiet:qf!==''?qf+'-'+qt:''};
+   const r=await tgReq('signal-test',a);if(!r.ok)throw Error(r.data?.error==='rates_unavailable'?'Свежие курсы Binance недоступны.':tgError(r));
+   const d=r.data;out.textContent='';for(const t of [d.best?'Лучшая цена: '+d.best.price+' AMD':'Нет подходящих объявлений',d.verdict,d.quiet?'Тихий режим: без звука':'Со звуком',d.sent?'Тестовое сообщение отправлено в Telegram ✓':'Telegram не принял сообщение.']){const p=document.createElement('p');p.textContent=t;out.appendChild(p)}out.hidden=false;
+  }catch(e){out.textContent=e.message||'Не удалось выполнить проверку.';out.hidden=false}finally{btn.disabled=false;btn.textContent='🧪 Тестовая проверка сигнала'}
  });
 })();
 /* кнопка с графиком: окно с лучшими курсами Binance P2P */
@@ -2573,7 +2542,7 @@ if(SERVER){
  const showTab=m=>{
   sec.querySelectorAll('#rTabs button').forEach(x=>x.classList.toggle('on',x.dataset.m===m));
   rRates.hidden=m!=='rates';rSig.hidden=m!=='sig';
-  if(m==='sig'){load(false);window.alFill&&window.alFill();setTimeout(()=>{rNo.hidden=sigBox.style.display!=='none'},400)}
+  if(m==='sig'){load(false);loadTgCfg().then(()=>window.alFill&&window.alFill());rNo.hidden=sigBox.style.display!=='none'}
  };
  sec.querySelectorAll('#rTabs button').forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.m)));
 
