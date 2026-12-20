@@ -499,6 +499,7 @@ header .logo .c{font-size:clamp(11px,3.5vw,19px);overflow:hidden;text-overflow:e
 .rrow small{display:block;margin-top:3px;color:var(--muted);font-size:12.5px}
 .rfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;color:var(--muted);font-size:12.5px}
 .rfoot button{width:auto;margin:0;padding:9px 16px;font-size:13px}
+#googleLogin[hidden],#googleLink[hidden],#googleLinkBox[hidden],#accountActions[hidden],#eRole[hidden],#eUnlink[hidden]{display:none!important}
 </style>
 <style>
 /* банки-плашки и анимации кнопок */
@@ -824,6 +825,7 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
   <input class="pw" id="pw" type="password" placeholder="Пароль" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Пароль">
   <p class="err" id="err" role="alert"></p>
   <button id="login" type="button">Войти</button>
+  <button class="ghost" id="googleLogin" type="button" hidden style="margin-top:10px">Продолжить с Google</button>
  </div>
  <div class="pill-wrap gate-note">
   <div class="badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg></div>
@@ -851,6 +853,7 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
   </div>
   <p class="hintline" id="modeHint"></p>
 
+  <div id="googleLinkBox" hidden><span class="lbl">Аккаунт Google</span><p class="hintline" id="googleLinkState"></p><button class="ghost" id="googleLink" type="button">Привязать Google</button></div>
   <div id="tgBox" hidden>
    <span class="lbl">Telegram</span>
    <p class="hintline" id="tgUserState"></p>
@@ -899,6 +902,7 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
    <p class="cap">Пользователи</p>
    <div id="admList"></div>
    <button id="admAdd" type="button">Добавить пользователя</button>
+   <button class="ghost" id="admAudit" type="button">Журнал действий</button><div id="auditList" style="max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></div>
   </div>
   <div class="card adm-card" id="admBanksCard">
    <p class="cap">Банки</p>
@@ -982,7 +986,7 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
   <label class="lbl" for="eLast">Фамилия</label>
   <input class="txt" id="eLast" type="text" maxlength="40" autocomplete="off" spellcheck="false">
   <label class="lbl" for="ePw">Пароль</label>
-  <input class="txt" id="ePw" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+  <input class="txt" id="ePw" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
   <label class="lbl" for="ePct">Процент площадки, %</label>
   <input class="txt" id="ePct" type="text" inputmode="decimal" placeholder="Например, 6" autocomplete="off">
   <div class="sw-row">
@@ -992,6 +996,7 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
   <p class="err" id="eErr" role="alert"></p>
   <button id="eSave" type="button">Сохранить</button>
   <button class="ghost" id="eCancel" type="button">Отмена</button>
+  <div id="accountActions" hidden><p class="hintline" id="accountInfo"></p><button class="ghost" id="eBlock" type="button"></button><button class="ghost" id="eRole" type="button"></button><button class="ghost" id="eRevoke" type="button">Завершить все сессии</button><button class="ghost" id="eUnlink" type="button">Отвязать Google</button></div>
   <button class="out" id="eDel" type="button">Удалить пользователя</button>
  </div>
 </section>
@@ -1303,7 +1308,12 @@ async function api(path,opts={}){
  }catch(e){return {ok:false,status:0,data:null}}
  finally{clearTimeout(t)}
 }
-let admToken=null;
+let admToken=null, admActor='admin', admRoot=true, admUser=null;
+async function acceptLogin(data){
+ store.del('monera_token');store.del('monera_session');
+ if(data.role==='admin'){admToken=data.token;admUser=data.user||null;if(data.userToken)store.set('monera_token',data.userToken);await openAdmin();return;}
+ admToken=null;admUser=null;store.set('monera_token',data.token);enter(data.user);
+}
 let fails=0,lockUntil=0;
 function badPw(){
  fails++;
@@ -1327,9 +1337,7 @@ async function tryLogin(){
     const code=r.data&&r.data.error?r.data.error:'';
     $('err').textContent='Ошибка сервера ('+r.status+(code?', '+code:'')+'). '+(code==='not_configured'?'Проверьте переменные окружения Render.':r.status===404||r.status===405?'По адресу API_BASE нет сервера Monera.':'Попробуйте позже.');return}
    fails=0;$('err').textContent='';$('pw').value='';
-   if(r.data.role==='admin'){admToken=r.data.token;await openAdmin();return}
-   store.set('monera_token',r.data.token);
-   enter(r.data.user);
+   await acceptLogin(r.data);
    return;
   }
   await usersReady;
@@ -1370,11 +1378,11 @@ document.querySelectorAll('.opt').forEach(b=>b.addEventListener('click',()=>{
  p.mode=m;savePrefs();renderSettings();renderGreeting();
 }));
 function doLogout(){
- const wasAdm=!!(me&&me.id==='admin');
+ const wasAdm=!!admToken||!!(me&&me.id==='admin');
  const tk=userToken();
  if(SERVER&&tk)unsubscribeServer(tk);
  store.del('monera_session');store.del('monera_token');me=null;
- if(wasAdm){document.body.classList.remove('is-admin');admToken=null;admList=[];closeHist&&closeHist()}
+ if(wasAdm){document.body.classList.remove('admin','is-admin');admToken=null;admUser=null;admList=[];closeHist&&closeHist()}
  sheet.classList.remove('open');
  document.body.classList.add('locked');$('pw').focus();
 }
@@ -1395,11 +1403,11 @@ async function openAdmin(){
   if(!r.ok||!r.data){
    $('err').textContent=r.status===401?'Сессия истекла. Войдите ещё раз.':r.status===0?'Нет связи с сервером. Проверьте интернет и войдите ещё раз.':'Сервер ответил ошибкой '+r.status+'. Войдите ещё раз.';
    admToken=null;return}
-  admList=r.data.users.map(u=>({...u}));
+  admList=r.data.users.map(u=>({...u}));admRoot=r.data.root!==false;admActor=r.data.actor||'admin';
  }else admList=USERS.map(u=>({...u}));
  document.body.classList.add('admin');renderAdmin();renderGh();renderAdmBanks();renderTg();refreshTgReg();tgCheckPublished();$('adm').scrollTop=0;
 }
-function closeAdmin(){document.body.classList.remove('admin','is-admin');admList=[];admToken=null;closeEdit();if(me&&me.id==='admin')doLogout();$('pw').focus()}
+function closeAdmin(){closeEdit();doLogout();$('auditList').textContent='';$('pw').focus()}
 function saveUsers(){
  USERS=admList.map(u=>({...u}));
  store.set('monera_users_local',JSON.stringify({v:1,users:USERS}));
@@ -1412,11 +1420,11 @@ function renderAdmin(){
  admList.forEach(u=>{
   const row=document.createElement('div');row.className='urow';
   const info=document.createElement('div');info.style.minWidth='0';
-  const b=document.createElement('b');b.textContent=u.first+' '+u.last;
+  const b=document.createElement('b');b.textContent=u.first+' '+u.last+(u.pending?' · Ожидает одобрения':u.blocked?' · Заблокирован':u.admin?' · Администратор':'');
   const sm=document.createElement('small');sm.textContent='Процент площадки: '+(u.pct===''?'не задан':u.pct+' %')+(u.canPct===false?' · менять нельзя':' · можно менять');
-  info.appendChild(b);info.appendChild(sm);
+  info.appendChild(b);info.appendChild(sm);const status=document.createElement('small');status.textContent=(u.googleEmail?u.googleEmail+' · Google':'Пароль')+' · Активность: '+(u.lastSeen?new Date(u.lastSeen).toLocaleString('ru-RU'):'—');info.appendChild(status);
   const btn=document.createElement('button');btn.type='button';btn.textContent='Изменить';
-  btn.addEventListener('click',()=>openEdit(u.id));
+  btn.disabled=SERVER&&!admRoot&&u.admin;btn.addEventListener('click',()=>openEdit(u.id));
   row.appendChild(info);row.appendChild(btn);box.appendChild(row);
  });
  $('admJson').value=JSON.stringify({v:1,users:admList},null,1);
@@ -1427,11 +1435,13 @@ function openEdit(id){
  const u=id?admList.find(x=>x.id===id):null;
  $('editTitle').textContent=u?'Изменить пользователя':'Новый пользователь';
  $('eFirst').value=u?u.first:'';$('eLast').value=u?u.last:'';
- $('ePw').value='';$('ePw').placeholder=u?'Оставьте пустым, чтобы не менять':'Пароль (от 4 символов)';
+ $('ePw').value='';$('ePw').placeholder=u?'Оставьте пустым, чтобы не менять':'Пароль (от 8 символов)';
  $('ePct').value=u?u.pct:'';
  setAllow(u?u.canPct!==false:true);
  $('eErr').textContent='';
- $('eDel').style.display=u?'':'none';$('eDel').textContent='Удалить пользователя';
+ $('accountActions').hidden=!SERVER||!u;
+ if(u){const allowed=u.id!==admActor&&(admRoot||!u.admin);$('accountInfo').textContent=(u.googleEmail||'Google не привязан')+' · Последний вход: '+(u.lastLogin?new Date(u.lastLogin).toLocaleString('ru-RU'):'—');$('eBlock').textContent=u.pending?'Одобрить регистрацию':u.blocked?'Разблокировать':'Заблокировать';$('eBlock').disabled=!allowed;$('eRole').textContent=u.admin?'Снять права администратора':'Назначить администратором';$('eRole').hidden=!admRoot;$('eRole').disabled=!allowed||u.blocked;$('eRevoke').disabled=!allowed;$('eUnlink').hidden=!u.googleLinked;$('eUnlink').disabled=!allowed||!u.hasPassword;}
+ $('eDel').disabled=!!(u&&(u.id===admActor||(!admRoot&&u.admin)));$('eDel').style.display=u?'':'none';$('eDel').textContent='Удалить пользователя';
  $('admEdit').classList.add('open');
 }
 function setAllow(v){$('ePctAllow').setAttribute('aria-checked',String(v));$('swHint').textContent=v?'Пользователь сможет менять ставку в калькуляторе':'Ставка зафиксирована, пользователь её не изменит'}
@@ -1445,7 +1455,7 @@ async function saveEdit(){
  if(pctRaw!==''){const n=Number(pctRaw);if(!isFinite(n)||n<0||n>100)return err('Процент должен быть числом от 0 до 100.');pct=String(n)}
  const existing=editId?admList.find(x=>x.id===editId):null;
  const canPct=$('ePctAllow').getAttribute('aria-checked')==='true';
- if((pw.trim()!==''||!existing)&&pw.trim().length<4)return err('Пароль должен быть не короче 4 символов.');
+ if((pw.trim()!==''||!existing)&&pw.trim().length<(SERVER?8:4))return err('Пароль должен быть не короче '+(SERVER?8:4)+' символов.');
  if(SERVER){
   const body={first,last,pct,canPct};
   if(existing)body.id=existing.id;
@@ -1456,7 +1466,7 @@ async function saveEdit(){
   if(r.status===409)return err('Такой пароль уже занят, придумайте другой.');
   if(r.status===401){err('Сессия админа истекла. Выйдите и войдите снова.');return}
   if(r.status===0)return err('Нет связи с сервером. Изменения не сохранены.');
-  if(!r.ok||!r.data)return err('Не удалось сохранить. Попробуйте ещё раз.');
+  if(!r.ok||!r.data)return err(({short_password:'Пароль должен содержать минимум 8 символов.',forbidden:'Недостаточно прав.'}[r.data?.error])||'Не удалось сохранить: '+(r.data?.error||r.status));
   admList=r.data.users.map(u=>({...u}));renderAdmin();closeEdit();
   return;
  }
@@ -1877,8 +1887,8 @@ const ADMIN_USER={id:'admin',h:ADMIN_H,first:'Админ',last:'Админ',pct:
 function adminCalc(){
  document.body.classList.remove('admin');
  document.body.classList.add('is-admin');
- if(!me||me.id!=='admin'){
-  me=ADMIN_USER;loadPrefs();applyRateLock();
+ if(!me||me.id!==(admUser?.id||'admin')){
+  me=admUser||ADMIN_USER;loadPrefs();applyRateLock();
   document.body.classList.remove('locked');
   renderGreeting();renderSettings();render();startRate();
  }
@@ -2044,7 +2054,7 @@ try{store.del(TG_CFG);store.del(TG_PEND)}catch{}
 let tgGlobal=null,tgRegMap={},regAlerts={},regNote=null,tgConnected=false,tgSupport=false,tgPendingUntil=0,tgBusy=false,tgOwner='',tgSignalCount=0;
 const regClean=t=>String(t).replace(/[|\n\r]/g,' ').trim();
 const tgChatKey=()=>'monera_tgchat_'+(me?me.id:'x');
-const tgTokenNow=()=>admToken||userToken();
+const tgTokenNow=()=>document.body.classList.contains('admin')?admToken:(admUser?userToken():admToken||userToken());
 const tgReq=(path,body)=>api('/telegram/'+path,{timeout:path==='signal-test'?45000:15000,token:tgTokenNow(),...(body===undefined?{}:{method:'POST',body})});
 const tgError=r=>({token_missing:'Добавьте TELEGRAM_BOT_TOKEN в Render.',bot_invalid:'Telegram не принял токен.',bot_has_webhook:'Используйте отдельного бота без webhook.',unauthorized:'Войдите повторно.',not_connected:'Сначала подключите Telegram.',telegram_failed:'Telegram не принял сообщение.',invalid_signal:'Проверьте цену, сумму, банки и тихие часы.',rates_unavailable:'Свежие курсы Binance недоступны.'}[r.data?.error]||'Не удалось выполнить запрос.');
 function tgText(it){return '#заметки\n'+histHead(it)+(histSub(it)?'\n'+histSub(it):'')+'\n🕒 '+fmtTg(it.ts)+(it.who?'\n👤 '+it.who:'')+'\n\n'+it.text}
@@ -2064,7 +2074,7 @@ function renderTgUser(){
 }
 async function loadTgCfg(){
  const auth=tgTokenNow();if(!auth||tgBusy)return;tgBusy=true;
- try{const r=await tgReq('status');if(auth!==tgTokenNow())return;if(!r.ok){if(r.status===401){tgGlobal=null;tgConnected=false;tgRegMap={};renderTgUser()}return}tgOwner=auth;tgGlobal=r.data.enabled?{bot:r.data.bot}:null;tgConnected=!!r.data.connected;tgSupport=!!r.data.support;if(tgConnected)tgPendingUntil=0;tgRegMap=r.data.links||{};tgSignalCount=r.data.signalCount||0;renderTgUser();if(admToken){renderTg();renderTgReg()}}finally{tgBusy=false}
+ try{const r=await tgReq('status');if(auth!==tgTokenNow())return;if(!r.ok){if(r.status===401){tgGlobal=null;tgConnected=false;tgRegMap={};closeEdit();doLogout();renderTgUser();$('err').textContent='Сессия завершена. Войдите повторно.'}return}tgOwner=auth;tgGlobal=r.data.enabled?{bot:r.data.bot}:null;tgConnected=!!r.data.connected;tgSupport=!!r.data.support;if(tgConnected)tgPendingUntil=0;tgRegMap=r.data.links||{};tgSignalCount=r.data.signalCount||0;renderTgUser();if(admToken){renderTg();renderTgReg()}}finally{tgBusy=false}
 }
 async function tgOpenBot(){const w=window.open('about:blank','_blank');const r=await tgReq('connect',{});if(!r.ok){if(w)w.close();showToast(tgError(r));return}tgPendingUntil=Date.now()+600000;renderTgUser();if(w){w.opener=null;w.location.href=r.data.url}else location.href=r.data.url}
 $('tgConnect').addEventListener('click',tgOpenBot);$('tgBannerBtn').addEventListener('click',tgOpenBot);
@@ -2165,7 +2175,7 @@ $('platNote').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')res
 render();
 if(SERVER){
  const tk=store.get('monera_token');
- if(tk){
+ if(tk&&new URLSearchParams(location.search).get('google')!=='done'){
   api('/me',{token:tk}).then(r=>{
    if(r.ok&&r.data&&r.data.user)enter(r.data.user);
    else{if(r.status===401)store.del('monera_token');$('pw').focus()}
@@ -2853,6 +2863,20 @@ $('histXls').addEventListener('click',()=>{
  let hid=store.get(key)==='1';apply(hid);
  b.addEventListener('click',()=>{hid=!hid;store.set(key,hid?'1':'0');apply(hid)});
  wrap.insertBefore(b,anchor);
+})();
+</script>
+<script>
+(()=>{
+const labels={pending:'Заявка отправлена. Администратор должен одобрить аккаунт.',blocked:'Аккаунт заблокирован.',failed:'Не удалось войти через Google. Проверьте настройки или попробуйте снова.',cancelled:'Вход через Google отменён.',linked:'Google успешно привязан к вашему аккаунту.',already_linked:'Этот Google уже привязан к другому аккаунту.',unauthorized:'Сессия истекла. Войдите повторно.'};
+const show=m=>{if(me&&!document.body.classList.contains('locked'))showToast(m);else $('err').textContent=m;};
+async function googleStatus(){const r=await api('/auth/google/status',{token:userToken()});if(!r.ok)return;$('googleLogin').hidden=!r.data.enabled;$('googleLinkBox').hidden=!r.data.enabled||!me||me.id==='admin';$('googleLinkState').textContent=r.data.linked?'Подключён: '+r.data.email:'Привяжите Google к текущему аккаунту.';$('googleLink').hidden=r.data.linked;}
+$('googleLogin').onclick=()=>location.assign('/auth/google/start');
+$('googleLink').onclick=async()=>{const r=await api('/auth/google/link',{method:'POST',token:userToken(),body:{}});if(r.ok&&r.data?.url)location.assign(r.data.url);else show('Не удалось начать привязку Google.');};
+$('openSettings').addEventListener('click',googleStatus);
+async function action(name){const u=admList.find(x=>x.id===editId);if(!u)return;if(!confirm('Подтвердить действие для '+u.first+' '+u.last+'?'))return;const r=await api('/admin/account',{method:'POST',token:admToken,body:{id:u.id,action:name}});if(!r.ok){$('eErr').textContent='Ошибка: '+(r.data?.error||r.status);return;}admList=r.data.users;renderAdmin();closeEdit();}
+$('eBlock').onclick=()=>action(admList.find(x=>x.id===editId)?.blocked?'unblock':'block');$('eRole').onclick=()=>action(admList.find(x=>x.id===editId)?.admin?'revoke_admin':'grant');$('eRevoke').onclick=()=>action('logout');$('eUnlink').onclick=()=>action('unlink_google');
+$('admAudit').onclick=async()=>{const r=await api('/admin/audit',{token:admToken}),box=$('auditList');box.textContent=r.ok?(r.data.events.map(e=>new Date(e.ts).toLocaleString('ru-RU')+' · '+e.actor+' · '+e.action+' · '+e.target).join('\n')||'Записей пока нет.'):'Не удалось получить журнал.';};
+const q=new URLSearchParams(location.search),result=q.get('google');if(result){q.delete('google');history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));if(result==='done'){api('/auth/google/finish',{method:'POST',body:{}}).then(async r=>{if(r.ok)await acceptLogin(r.data);else show('Вход не завершён. Попробуйте снова.');});}else if(result==='linked'){setTimeout(()=>show(labels.linked),1500);}else show(labels[result]||'Ошибка Google.');}googleStatus();
 })();
 </script>
 </body>

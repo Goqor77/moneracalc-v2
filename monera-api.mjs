@@ -1,3 +1,4 @@
+import {googleRoutes} from './google.mjs';
 import {telegramRoutes} from './telegram.mjs';
 /* Monera: сервер пользователей и курса (Cloudflare Worker + KV)
    Нужно: KV-привязка с именем DB, секреты APP_SECRET и ADMIN_PASSWORD.
@@ -31,8 +32,8 @@ const safeEq = (a, b) => { if (a.length !== b.length) return false; let d = 0; f
 const pwKey = async (env, pw) => HEX(await hmac(env.APP_SECRET, 'pw:' + norm(pw)));   // проверочное значение пароля
 const legacyKey = pw => sha256hex('monera|' + norm(pw));                              // для переноса старого списка
 
-async function signToken(env, role, sub, ttlMs) {
-  const payload = B64(enc.encode(JSON.stringify({ r: role, s: sub, e: Date.now() + ttlMs })));
+async function signToken(env, role, sub, ttlMs, version=0) {
+  const payload = B64(enc.encode(JSON.stringify({ r: role, s: sub, v: version, e: Date.now() + ttlMs })));
   const sig = B64(await hmac(env.APP_SECRET, 'tok:' + payload));
   return payload + '.' + sig;
 }
@@ -46,7 +47,11 @@ async function readToken(env, request) {
   try {
     const d = JSON.parse(new TextDecoder().decode(UNB64(payload)));
     if (!d || d.e <= Date.now()) return null;
-    if (d.r === 'u' && !(await getDb(env)).users.some(u => u.id === d.s && !u.blocked)) return null;
+    if (!['a','u'].includes(d.r)) return null;
+    if (d.r === 'a' && d.s === 'admin') return d;
+    const db = await getDb(env), u = db.users.find(u => u.id === d.s);
+    if (!u || u.blocked || (u.sessionVersion||0)!==(d.v||0) || (d.r==='a'&&!u.admin)) return null;
+    if (Date.now()-(u.lastSeen||0)>300000) { u.lastSeen=Date.now(); await saveDb(env,db); }
     return d;
   } catch (e) { return null; }
 }
@@ -57,7 +62,15 @@ async function getDb(env) {
 }
 const saveDb = (env, db) => env.DB.put('db', JSON.stringify(db));
 const pub = u => ({ id: u.id, first: u.first, last: u.last, pct: u.pct == null ? '' : String(u.pct), canPct: u.canPct !== false });
-const newId = () => 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const newId = () => 'u' + crypto.randomUUID().replaceAll('-','');
+const adminPub = u => ({...pub(u), admin:!!u.admin, blocked:!!u.blocked, pending:!!u.pending, googleEmail:u.googleEmail||'', googleLinked:!!u.googleSub, hasPassword:!!(u.pk||u.lh), lastLogin:u.lastLogin||0, lastSeen:u.lastSeen||0});
+function audit(db, actor, action, target) { db.audit=[{ts:Date.now(),actor,action,target},...(db.audit||[])].slice(0,200); }
+function revoke(u){u.sessionVersion=(u.sessionVersion||0)+1;}
+async function userLogin(env,db,u){
+ u.lastLogin=u.lastSeen=Date.now();await saveDb(env,db);
+ const userToken=await signToken(env,'u',u.id,30*86400e3,u.sessionVersion||0);
+ return u.admin?{role:'admin',token:await signToken(env,'a',u.id,2*3600e3,u.sessionVersion||0),userToken,user:pub(u)}:{role:'user',token:userToken,user:pub(u)};
+}
 
 async function rlGet(env, ip) { try { return await env.DB.get('rl:' + ip, 'json'); } catch (e) { return null; } }
 async function rlFail(env, ip, st) {
@@ -95,19 +108,35 @@ async function login(env, request) {
   }
   if (!u || u.blocked) { await rlFail(env, ip, st); return json(env, { error: 'bad_password' }, 401); }
   if (st) { try { await env.DB.delete('rl:' + ip); } catch (e) {} }
-  return json(env, { role: 'user', token: await signToken(env, 'u', u.id, 30 * 86400e3), user: pub(u) });
+  return json(env, await userLogin(env,db,u));
 }
 
 async function admin(env, request, url, ctx) {
   const tk = await readToken(env, request);
   if (!tk || tk.r !== 'a') return json(env, { error: 'unauthorized' }, 401);
   const db = await getDb(env);
-  const list = () => ({ users: db.users.map(pub) });
+  const list = () => ({ users: db.users.map(adminPub), root:tk.s==='admin', actor:tk.s });
   const path = url.pathname;
 
   if (path.startsWith('/admin/messages')) { const r = await adminMessages(env, request, ctx, url, db); if (r) return r; }
 
   if (path === '/admin/users' && request.method === 'GET') return json(env, list());
+  if (path === '/admin/audit' && request.method === 'GET') return json(env,{events:db.audit||[]});
+  if (path === '/admin/account' && request.method === 'POST') {
+    const b=await request.json(), u=db.users.find(x=>x.id===b.id);
+    if(!u) return json(env,{error:'not_found'},404);
+    if(u.id===tk.s || (tk.s!=='admin'&&(u.admin||b.action==='grant'||b.action==='revoke_admin'))) return json(env,{error:'forbidden'},403);
+    switch(b.action){
+      case 'block': u.blocked=true; revoke(u); break;
+      case 'unblock': u.blocked=false;u.pending=false;revoke(u);break;
+      case 'grant': if(u.blocked) return json(env,{error:'blocked'},400);u.admin=true;revoke(u);break;
+      case 'revoke_admin': u.admin=false;revoke(u);break;
+      case 'logout': revoke(u);break;
+      case 'unlink_google': if(!u.pk&&!u.lh)return json(env,{error:'password_required'},400);delete u.googleSub;delete u.googleEmail;revoke(u);break;
+      default:return json(env,{error:'bad_request'},400);
+    }
+    audit(db,tk.s,b.action,u.id);await saveDb(env,db);return json(env,list());
+  }
 
   if (path === '/admin/users' && request.method === 'PUT') {
     let b; try { b = await request.json(); } catch (e) { return json(env, { error: 'bad_request' }, 400); }
@@ -117,6 +146,7 @@ async function admin(env, request, url, ctx) {
     const canPct = b.canPct !== false;
     const ex = b.id ? db.users.find(x => x.id === b.id) : null;
     if (b.id && !ex) return json(env, { error: 'not_found' }, 404);
+    if(ex && tk.s!=='admin' && ex.admin) return json(env,{error:'forbidden'},403);
     let pk = ex ? ex.pk : undefined, lh = ex ? ex.lh : undefined;
     const pw = typeof b.password === 'string' ? b.password : '';
     if (pw.trim() !== '' || !ex) {
@@ -127,8 +157,8 @@ async function admin(env, request, url, ctx) {
       if (adm || dup) return json(env, { error: 'dup_password' }, 409);
       pk = npk; lh = undefined;
     }
-    if (ex) Object.assign(ex, { first, last, pct, canPct, pk, lh });
-    else db.users.push({ id: newId(), first, last, pct, canPct, pk });
+    if (ex) { Object.assign(ex, { first, last, pct, canPct, pk, lh }); if(pw.trim())revoke(ex); audit(db,tk.s,'edit',ex.id); }
+    else { const id=newId();db.users.push({ id, first, last, pct, canPct, pk });audit(db,tk.s,'create',id); }
     db.users.forEach(x => { if (x.lh === undefined) delete x.lh; });
     await saveDb(env, db);
     return json(env, list());
@@ -136,7 +166,10 @@ async function admin(env, request, url, ctx) {
 
   const m = path.match(/^\/admin\/users\/([\w-]+)$/);
   if (m && request.method === 'DELETE') {
-    db.users = db.users.filter(x => x.id !== m[1]);
+    const u=db.users.find(x=>x.id===m[1]);
+    if(!u)return json(env,{error:'not_found'},404);
+    if(u.id===tk.s||(tk.s!=='admin'&&u.admin))return json(env,{error:'forbidden'},403);
+    db.users = db.users.filter(x => x.id !== m[1]);audit(db,tk.s,'delete',m[1]);
     await saveDb(env, db);
     return json(env, list());
   }
@@ -145,13 +178,13 @@ async function admin(env, request, url, ctx) {
     let b; try { b = await request.json(); } catch (e) { return json(env, { error: 'bad_request' }, 400); }
     let added = 0;
     for (const u of Array.isArray(b.users) ? b.users : []) {
-      if (!u || !/^[0-9a-f]{64}$/.test(String(u.lh)) || !u.first || !u.last) continue;
+      if (!u || String(u.id)==='admin' || !/^[0-9a-f]{64}$/.test(String(u.lh)) || !u.first || !u.last) continue;
       if (db.users.some(x => x.id === u.id || (x.lh && x.lh === u.lh))) continue;
       const pct = cleanPct(u.pct);
       db.users.push({ id: String(u.id || newId()).slice(0, 40), first: String(u.first).slice(0, 40), last: String(u.last).slice(0, 40), pct: pct === null ? '' : pct, canPct: u.canPct !== false, lh: u.lh });
       added++;
     }
-    if (added) await saveDb(env, db);
+    if (added) {audit(db,tk.s,'import',String(added));await saveDb(env, db);}
     return json(env, { ...list(), added });
   }
   return json(env, { error: 'not_found' }, 404);
@@ -310,7 +343,7 @@ async function pushRoutes(env, request, url) {
     let host = ''; try { const u = new URL(ep); if (u.protocol === 'https:') host = u.hostname; } catch (e) {}
     if (!host || !PUSH_HOST.test(host) || ep.length > 1000) return json(env, { error: 'bad_endpoint' }, 400);
     let list = (await getSubs(env)).filter(x => x.ep !== ep);
-    if (p === '/push/subscribe') list.push({ ep, who: tk.r === 'a' ? 'admin' : tk.s, ts: Date.now() });
+    if (p === '/push/subscribe') list.push({ ep, who: tk.s, ts: Date.now() });
     await saveSubs(env, list.slice(-500));
     return json(env, { ok: true });
   }
@@ -335,19 +368,21 @@ async function rate(env) {
 }
 
 const telegram=telegramRoutes({json,readToken,getDb});
+const google=googleRoutes({json,readToken,getDb,saveDb,newId,userLogin,audit,revoke});
 export default {
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
     if (!env.DB || !env.APP_SECRET) return json(env, { error: 'not_configured' }, 500);
     const url = new URL(request.url);
     try {
+      if (url.pathname.startsWith('/auth/google/')) return await google(env,request,url);
       if (url.pathname.startsWith('/telegram/')) return await telegram(env,request,url);
       if (url.pathname === '/login' && request.method === 'POST') return await login(env, request);
       if (url.pathname === '/me' && request.method === 'GET') {
         const tk = await readToken(env, request);
         if (!tk || tk.r !== 'u') return json(env, { error: 'unauthorized' }, 401);
         const u = (await getDb(env)).users.find(x => x.id === tk.s);
-        return u ? json(env, { user: pub(u) }) : json(env, { error: 'unauthorized' }, 401);
+        return u ? json(env, { user: pub(u), googleLinked:!!u.googleSub }) : json(env, { error: 'unauthorized' }, 401);
       }
       if (url.pathname === '/rate' && request.method === 'GET') return await rate(env);
       if (url.pathname.startsWith('/push/')) { const r = await pushRoutes(env, request, url); if (r) return r; }

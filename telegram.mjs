@@ -4,7 +4,7 @@ export function telegramRoutes({json,readToken,getDb}) {
  let lastPoll=0;
  return async function route(env,req,url){
   const tk=await readToken(env,req); if(!tk)return json(env,{error:'unauthorized'},401);
-  const admin=tk.r==='a', uid=admin?'admin':tk.s, token=env.TELEGRAM_BOT_TOKEN?.trim();
+  const admin=tk.r==='a', uid=tk.s, token=env.TELEGRAM_BOT_TOKEN?.trim();
   const db=await getDb(env), active=new Set(['admin',...db.users.filter(u=>!u.blocked).map(u=>u.id)]);
   const state=await env.DB.get('telegram:v2','json')||{enabled:true,bot:'',links:{},pending:{},offset:0};
   const save=()=>env.DB.put('telegram:v2',JSON.stringify(state));
