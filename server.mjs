@@ -16,6 +16,7 @@ env.DB={async get(key,type){const q=new URLSearchParams({key:'eq.'+key,select:'v
 const files={'/':'index.html','/index.html':'index.html','/banks.json':'banks.json','/p2p.json':'p2p.json','/rate-history.json':'rate-history.json','/rate.json':'rate.json','/sw.js':'sw.js','/manifest.webmanifest':'manifest.webmanifest','/apple-touch-icon.png':'apple-touch-icon.png','/icon-192.png':'icon-192.png','/icon-512.png':'icon-512.png'};
 const mime={html:'text/html; charset=utf-8',json:'application/json',js:'text/javascript; charset=utf-8',webmanifest:'application/manifest+json',png:'image/png'};
 let queue=Promise.resolve();
+let p2pRunning=false;
 function serial(fn){const next=queue.then(fn,fn);queue=next.catch(()=>{});return next;}
 function reply(res,status,obj){res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(obj));}
 const server=http.createServer(async(req,res)=>{try{
@@ -25,7 +26,10 @@ const server=http.createServer(async(req,res)=>{try{
   const secret=env.P2P_CRON_SECRET||'',got=String(req.headers.authorization||'');const expected='Bearer '+secret;
   if(secret.length<32||Buffer.byteLength(got)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(got),Buffer.from(expected)))return reply(res,403,{error:'forbidden'});
   if(!configured)return reply(res,503,{error:'not_configured'});
-  try{return reply(res,200,{ok:true,...await serial(()=>tick(env,telegramCall(env.TELEGRAM_BOT_TOKEN?.trim())))})}catch{return reply(res,502,{error:'rates_or_database_unavailable'})}
+  // Only one scheduled job may be queued or running per server process.
+  if(p2pRunning)return reply(res,200,{ok:true,skipped:true,reason:'p2p_already_running'});
+  p2pRunning=true;
+  try{return reply(res,200,{ok:true,...await serial(()=>tick(env,telegramCall(env.TELEGRAM_BOT_TOKEN?.trim())))})}catch{return reply(res,502,{error:'rates_or_database_unavailable'})}finally{p2pRunning=false} 
  }
  if(req.method==='GET'&&['/p2p.json','/rate-history.json'].includes(url.pathname)){
   if(!configured)return reply(res,503,{error:'not_configured'});
