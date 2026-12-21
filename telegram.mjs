@@ -8,6 +8,42 @@ export async function telegramAccountNotice(env,id,action){
  if(state?.enabled&&state.links?.[id]&&env.TELEGRAM_BOT_TOKEN)await botCall(env,'sendMessage',{chat_id:state.links[id].chat,text:labels[action]});
 }
 const alias=id=>'monera_'+createHash('sha256').update(String(id)).digest('hex').slice(0,16);
+const userHelp = `📖 Monera — помощь пользователю
+
+КОМАНДЫ
+/start — инструкция по подключению или проверка существующей привязки. Для новой привязки откройте сайт Monera → «Подключиться к Telegram» → Start по полученной ссылке. Ссылка действует 10 минут.
+/help — эта справка.
+/off — отключить Telegram от аккаунта и удалить активный P2P-сигнал. Для повторного подключения используйте сайт.
+
+ВОЗМОЖНОСТИ
+📝 Заметки: сохраняйте расчёты и заметки на сайте, чтобы отправлять их в Telegram. Изменения отправленных заметок выполняются на сайте.
+🔔 P2P: на сайте откройте Binance P2P → «Мой сигнал». Укажите порог курса, сумму, банки и тихие часы. Там же можно проверить сигнал или выключить его. Автоматическая проверка настроена на каждую минуту; доставка зависит от доступности сервера.
+💬 Поддержка: нажмите значок гарнитуры на сайте, отправьте текст или фотографию. Ответ администратора придёт в Telegram. Напрямую отправлять сообщения поддержки в чат бота пока нельзя.
+📢 Уведомления: получайте сообщения администрации и уведомления об изменении статуса аккаунта.
+
+Настройки, история и управление аккаунтом доступны на сайте. Не отправляйте боту пароли и секретные ключи.`;
+const adminHelp = `🛡 Monera — помощь главному администратору
+
+КОМАНДЫ
+/start — проверка привязки Telegram или инструкция по подключению через сайт.
+/help — эта справка администратора.
+/people — список активных пользователей с подключённым Telegram и их уникальными @monera_… псевдонимами.
+/off — отключить собственный Telegram и удалить собственный P2P-сигнал. Вы перестанете получать сообщения поддержки до повторного подключения через сайт.
+
+ОТВЕТЫ И ЛИЧНЫЕ СООБЩЕНИЯ
+↩️ Свайпните сообщение поддержки (или подтверждение предыдущего ответа) и отправьте текст либо фотографию. Получатель определяется исходным сообщением; привязка ответа действует 7 дней.
+@псевдоним текст — отправить личное сообщение без исходного обращения. Например: скопируйте псевдоним из /people, затем добавьте пробел и текст. Можно указать актуальный Telegram @username, если он однозначно совпадает с привязанным аккаунтом.
+📷 Для фото без исходного сообщения укажите @псевдоним в начале подписи. Для фото в ответе достаточно свайпа. При ответе свайпом упоминание не меняет получателя.
+✅ Бот подтверждает отправку; если получатель не найден, проверьте /people. Заблокированные аккаунты исключены из получателей.
+
+ЧЕРЕЗ АДМИН-ПАНЕЛЬ САЙТА
+• Массовая рассылка и личные сообщения, включая фото.
+• Просмотр подключений Telegram, включение и выключение интеграции, диагностика Webhook.
+• Управление аккаунтами, правами и блокировками; системные уведомления отправляются подключённым пользователям.
+• История переписки (текст и отметка о фото), резервные копии и настройки приложения.
+• Настройки P2P-сигналов и заметок — через сайт, не через команды бота.
+
+Административные команды доступны только Telegram, привязанному к главному администратору. Не публикуйте токен бота или пароли.`;
 async function botCall(env,method,body={}){
  try{const multipart=body instanceof FormData;const r=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN.trim()+'/'+method,{method:'POST',...(multipart?{body}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(12000)});return await r.json()}catch{return {ok:false}}
 }
@@ -38,6 +74,8 @@ export function telegramRoutes({json,readToken,getDb}) {
    const key='telegram:update:'+u.update_id;if(await env.DB.get(key,'json'))return json(env,{ok:true});
    const db=await getDb(env),active=new Set(['admin',...db.users.filter(x=>!x.blocked).map(x=>x.id)]),chat=String(m.chat.id),text=String(m.text||m.caption||'').slice(0,4000);
    const save=()=>env.DB.put('telegram:v2',JSON.stringify(state));
+   const command=/^\/(help|people|off)(?:@[A-Za-z0-9_]+)?\s*$/i.exec(text.trim())?.[1].toLowerCase();
+   const isRoot=chat===state.links?.admin?.chat;
    const startCommand=/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$/i.exec(text.trim());
    if(startCommand){
     const code=startCommand[1]||'', linked=Object.entries(state.links||{}).find(([id,v])=>active.has(id)&&v.chat===chat);
@@ -51,11 +89,16 @@ export function telegramRoutes({json,readToken,getDb}) {
     const sent=await botCall(env,'sendMessage',{chat_id:chat,text:answer});
     if(!sent.ok)return json(env,{error:'telegram_failed'},502);
    }
-   else if(text==='/off'){for(const id of Object.keys(state.links))if(state.links[id].chat===chat){delete state.links[id];await removeSignal(env,id)}await save();}
-   else if(chat===state.links.admin?.chat){
+   else if(command==='help'){
+    const sent=await botCall(env,'sendMessage',{chat_id:chat,text:isRoot?adminHelp:userHelp});
+    if(!sent.ok)return json(env,{error:'telegram_failed'},502);
+   }
+   else if(command==='off'){let removed=false;for(const id of Object.keys(state.links||{}))if(state.links[id].chat===chat){delete state.links[id];await removeSignal(env,id);removed=true}await save();await botCall(env,'sendMessage',{chat_id:chat,text:removed?'Telegram отключён. Ваш P2P-сигнал удалён. Для повторного подключения откройте сайт Monera.':'Telegram не подключён. Инструкция: /help.'});}
+   else if(command==='people'&&!isRoot){await botCall(env,'sendMessage',{chat_id:chat,text:'Команда недоступна. Список ваших команд: /help.'});}
+   else if(isRoot){
     let targetId=null, replyText=text;
     const mention=/^@([A-Za-z0-9_]+)(?:\s+|$)/.exec(text);
-    if(m.reply_to_message){
+    if(m.reply_to_message&&command!=='people'){
      const ref=await env.DB.get('telegram:reply:'+m.reply_to_message.message_id,'json');
      if(ref&&ref.chat===chat&&ref.bot===state.bot&&active.has(ref.uid)&&ref.uid!=='admin'&&state.links[ref.uid]?.chat)targetId=ref.uid;
      // Reply takes priority; explicit mentions cannot redirect a reply.
@@ -70,7 +113,7 @@ export function telegramRoutes({json,readToken,getDb}) {
      }
      if(matches.length===1)targetId=matches[0];
      replyText=text.slice(mention[0].length).trim();
-    }else if(text==='/people'){
+    }else if(command==='people'){
      const rows=db.users.filter(v=>active.has(v.id)&&state.links[v.id]?.chat).map(v=>`${v.first} ${v.last} — @${alias(v.id)}`);
      let chunk='Подключённые пользователи:\n';
      for(const row of rows){if(chunk.length+row.length>3500){await botCall(env,'sendMessage',{chat_id:chat,text:chunk});chunk='';}chunk+=row+'\n';}
@@ -84,7 +127,7 @@ export function telegramRoutes({json,readToken,getDb}) {
      const user=db.users.find(v=>v.id===targetId);
      const confirmation=await botCall(env,'sendMessage',{chat_id:chat,text:'✅ Ответ отправлен: '+user.first+' '+user.last+' (@'+alias(targetId)+')'});
      if(confirmation.ok)await env.DB.put('telegram:reply:'+confirmation.result.message_id,JSON.stringify({uid:targetId,chat,bot:state.bot}),{expirationTtl:7*86400});
-    }else if(text!=='/people')await botCall(env,'sendMessage',{chat_id:chat,text:targetId?'Введите текст или прикрепите фото.':'Получатель не найден. Ответьте свайпом на сообщение поддержки или используйте @псевдоним текст. Список: /people.'});
+    }else if(command!=='people')await botCall(env,'sendMessage',{chat_id:chat,text:targetId?'Введите текст или прикрепите фото.':'Получатель не найден. Ответьте свайпом на сообщение поддержки или используйте @псевдоним текст. Список: /people.'});
    }
    await env.DB.put(key,'true',{expirationTtl:2*86400});return json(env,{ok:true});
   }
