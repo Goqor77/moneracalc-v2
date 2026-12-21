@@ -37,8 +37,19 @@ export function telegramRoutes({json,readToken,getDb}) {
    const key='telegram:update:'+u.update_id;if(await env.DB.get(key,'json'))return json(env,{ok:true});
    const db=await getDb(env),active=new Set(['admin',...db.users.filter(x=>!x.blocked).map(x=>x.id)]),chat=String(m.chat.id),text=String(m.text||m.caption||'').slice(0,4000);
    const save=()=>env.DB.put('telegram:v2',JSON.stringify(state));
-   const start=/^\/start (m[a-f0-9]{48})$/.exec(text)?.[1];
-   if(start){const id=Object.keys(state.pending||{}).find(k=>active.has(k)&&state.pending[k].code===start&&state.pending[k].expires>Date.now());if(id&&!Object.entries(state.links).some(([k,v])=>k!==id&&active.has(k)&&v.chat===chat)){state.links[id]={chat,tg:String(m.from?.username||'')};delete state.pending[id];await save();await botCall(env,'sendMessage',{chat_id:chat,text:'Monera: Telegram подключён.'});}}
+   const startCommand=/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$/i.exec(text.trim());
+   if(startCommand){
+    const code=startCommand[1]||'', linked=Object.entries(state.links||{}).find(([id,v])=>active.has(id)&&v.chat===chat);
+    const id=/^m[a-f0-9]{48}$/.test(code)?Object.keys(state.pending||{}).find(k=>active.has(k)&&state.pending[k].code===code&&state.pending[k].expires>Date.now()):null;
+    let answer;
+    if(id&&linked&&linked[0]!==id)answer='Этот Telegram уже связан с другим аккаунтом Monera. Сначала отвяжите его в настройках того аккаунта.';
+    else if(id){state.links[id]={chat,tg:String(m.from?.username||'')};delete state.pending[id];await save();answer='Monera: Telegram подключён. Вернитесь на сайт.';}
+    else if(!code&&linked)answer='Monera: Telegram уже подключён. Вернитесь на сайт.';
+    else if(code)answer='Ссылка подключения недействительна или истекла. Вернитесь на сайт Monera и нажмите «Подключиться к Telegram» ещё раз.';
+    else answer='Чтобы связать Telegram с вашим аккаунтом, откройте сайт Monera, войдите и нажмите «Подключиться к Telegram». Затем нажмите Start по новой ссылке.';
+    const sent=await botCall(env,'sendMessage',{chat_id:chat,text:answer});
+    if(!sent.ok)return json(env,{error:'telegram_failed'},502);
+   }
    else if(text==='/off'){for(const id of Object.keys(state.links))if(state.links[id].chat===chat){delete state.links[id];await removeSignal(env,id)}await save();}
    else if(chat===state.links.admin?.chat&&m.reply_to_message){
     const ref=await env.DB.get('telegram:reply:'+m.reply_to_message.message_id,'json');
@@ -72,6 +83,18 @@ export function telegramRoutes({json,readToken,getDb}) {
    const registered=await call('setWebhook',{url:hookUrl,secret_token:secret,allowed_updates:['message']});if(!registered.ok)return err('telegram_failed',502);
    if(state.bot!==who.result.username){state.links={};state.pending={};state.offset=0;await saveSignals(env,{});}
    state.bot=who.result.username;state.enabled=true;await save();return ok({enabled:true,bot:state.bot});
+  }
+  if(path==='/telegram/webhook-status'&&method==='GET'){
+   if(uid!=='admin')return err('forbidden',403);
+   if(!token)return err('token_missing');
+   const secret=env.TELEGRAM_WEBHOOK_SECRET||'',base=env.PUBLIC_BASE_URL||'';
+   if(!/^[A-Za-z0-9_-]{32,256}$/.test(secret)||!/^https:\/\/[^/]+\/?$/.test(base))return err('webhook_config_missing');
+   const hook=await call('getWebhookInfo');if(!hook.ok)return err('telegram_failed',502);
+   const who=await call('getMe');if(!who.ok||!who.result?.username)return err('bot_invalid');
+   const info=hook.result||{},expected=base.replace(/\/$/,'')+'/telegram/webhook';
+   const message=String(info.last_error_message||'');
+   const match=message.match(/(?:HTTP|response[^:]*:?)\s*(?:error\s*)?(\d{3})/i);
+   return ok({enabled:!!state.enabled,registered:!!info.url,correctUrl:info.url===expected,botMatches:state.bot===who.result.username,pending:Number(info.pending_update_count)||0,lastErrorAt:Number(info.last_error_date)||0,lastErrorCode:match?Number(match[1]):null});
   }
   const enabled=!!(token&&state.enabled&&state.bot);
   if(path==='/telegram/status'&&method==='GET'){

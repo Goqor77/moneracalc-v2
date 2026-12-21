@@ -2100,7 +2100,12 @@ function setTgState(t,cls){$('tgState').textContent=t;$('tgState').className='hi
 function renderTg(){setTgState(tgGlobal?'Включено для всех: @'+tgGlobal.bot:'Не включено. Добавьте токен в Render и нажмите «Включить для всех».',tgGlobal?'ok':'')}
 async function configTg(enabled){const r=await tgReq('config',{enabled});if(!r.ok){setTgState(tgError(r),'bad');return}await loadTgCfg();renderTg()}
 $('tgSave').addEventListener('click',()=>configTg(true));$('tgOff').addEventListener('click',()=>configTg(false));
-async function tgCheckPublished(){await loadTgCfg()}
+async function tgCheckPublished(){
+ const r=await tgReq('webhook-status');if(!r.ok){setTgState(tgError(r),'bad');return;}
+ const d=r.data;if(!d.enabled||!d.registered||!d.correctUrl||!d.botMatches){setTgState('Webhook не настроен для этого сайта или бот изменился. Нажмите «Включить для всех». Если бот занят другим проектом, используйте отдельного бота.','bad');return;}
+ const recent=d.lastErrorAt&&Date.now()/1000-d.lastErrorAt<600;
+ setTgState('Webhook зарегистрирован. Ожидающих обновлений: '+d.pending+'.'+(recent?' Недавняя ошибка доставки'+(d.lastErrorCode?' HTTP '+d.lastErrorCode:'')+'. Проверьте Render Logs.':''),recent||d.pending?'bad':'ok');
+}
 $('tgPubCheck').addEventListener('click',tgCheckPublished);
 function renderTgReg(){const box=$('tgUserList'),sel=$('tgSendTo'),prev=sel.value;box.textContent='';sel.textContent='';const o=document.createElement('option');o.value='all';o.textContent='Всем подключённым';sel.append(o);for(const u of [{id:'admin',first:'Админ',last:''},...admList]){const row=document.createElement('p'),link=tgRegMap[u.id];row.textContent=u.first+' '+u.last+' — '+(link?'✓ подключён'+(link.tg?' @'+link.tg:''):'не подключён');box.append(row);if(link&&u.id!=='admin'){const o=document.createElement('option');o.value=u.id;o.textContent=u.first+' '+u.last;sel.append(o)}}if([...sel.options].some(x=>x.value===prev))sel.value=prev;$('tgRegState').textContent='Подключено: '+Object.keys(tgRegMap).filter(x=>x!=='admin').length+' из '+admList.length;$('alSummary').textContent='Активных сигналов: '+tgSignalCount}
 async function refreshTgReg(){await loadTgCfg();renderTgReg()}
