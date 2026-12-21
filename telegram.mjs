@@ -1,4 +1,4 @@
-import {timingSafeEqual,randomUUID} from 'node:crypto';
+import {timingSafeEqual,randomUUID,createHash} from 'node:crypto';
 import {settings,signals,saveSignals,removeSignal,testSignal} from './p2p.mjs';
 // Server-only Telegram integration. No bot credentials returned to browsers.
 export async function telegramAccountNotice(env,id,action){
@@ -7,6 +7,7 @@ export async function telegramAccountNotice(env,id,action){
  const state=await env.DB.get('telegram:v2','json');
  if(state?.enabled&&state.links?.[id]&&env.TELEGRAM_BOT_TOKEN)await botCall(env,'sendMessage',{chat_id:state.links[id].chat,text:labels[action]});
 }
+const alias=id=>'monera_'+createHash('sha256').update(String(id)).digest('hex').slice(0,16);
 async function botCall(env,method,body={}){
  try{const multipart=body instanceof FormData;const r=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN.trim()+'/'+method,{method:'POST',...(multipart?{body}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(12000)});return await r.json()}catch{return {ok:false}}
 }
@@ -51,11 +52,39 @@ export function telegramRoutes({json,readToken,getDb}) {
     if(!sent.ok)return json(env,{error:'telegram_failed'},502);
    }
    else if(text==='/off'){for(const id of Object.keys(state.links))if(state.links[id].chat===chat){delete state.links[id];await removeSignal(env,id)}await save();}
-   else if(chat===state.links.admin?.chat&&m.reply_to_message){
-    const ref=await env.DB.get('telegram:reply:'+m.reply_to_message.message_id,'json');
-    if(ref&&ref.chat===chat&&ref.bot===state.bot&&active.has(ref.uid)&&state.links[ref.uid]?.chat){
-     if(text||m.photo?.length){const target=state.links[ref.uid].chat;const r=m.photo?.length?await botCall(env,'sendPhoto',{chat_id:target,photo:m.photo.at(-1).file_id,caption:('Ответ администратора\n'+text).slice(0,1024)}):await botCall(env,'sendMessage',{chat_id:target,text:('Ответ администратора\n'+text).slice(0,4000)});if(!r.ok)return json(env,{error:'telegram_failed'},502);await record(env,'admin',ref.uid,text,!!m.photo?.length,'tg-update-'+u.update_id);await botCall(env,'sendMessage',{chat_id:chat,text:'Ответ отправлен.'});}
-    }else await botCall(env,'sendMessage',{chat_id:chat,text:'Не найден активный получатель. Ответьте на исходное сообщение поддержки.'});
+   else if(chat===state.links.admin?.chat){
+    let targetId=null, replyText=text;
+    const mention=/^@([A-Za-z0-9_]+)(?:\s+|$)/.exec(text);
+    if(m.reply_to_message){
+     const ref=await env.DB.get('telegram:reply:'+m.reply_to_message.message_id,'json');
+     if(ref&&ref.chat===chat&&ref.bot===state.bot&&active.has(ref.uid)&&ref.uid!=='admin'&&state.links[ref.uid]?.chat)targetId=ref.uid;
+     // Reply takes priority; explicit mentions cannot redirect a reply.
+    }else if(mention){
+     const name=mention[1].toLowerCase();
+     const candidates=Object.entries(state.links||{}).filter(([id,v])=>id!=='admin'&&active.has(id)&&v.chat&&(alias(id)===name||String(v.tg||'').toLowerCase()===name));
+     const matches=[];
+     for(const [id,v] of candidates){
+      if(alias(id)===name){matches.push(id);continue;}
+      const info=await botCall(env,'getChat',{chat_id:v.chat});
+      if(info.ok&&String(info.result?.id)===String(v.chat)&&String(info.result?.username||'').toLowerCase()===name)matches.push(id);
+     }
+     if(matches.length===1)targetId=matches[0];
+     replyText=text.slice(mention[0].length).trim();
+    }else if(text==='/people'){
+     const rows=db.users.filter(v=>active.has(v.id)&&state.links[v.id]?.chat).map(v=>`${v.first} ${v.last} — @${alias(v.id)}`);
+     let chunk='Подключённые пользователи:\n';
+     for(const row of rows){if(chunk.length+row.length>3500){await botCall(env,'sendMessage',{chat_id:chat,text:chunk});chunk='';}chunk+=row+'\n';}
+     await botCall(env,'sendMessage',{chat_id:chat,text:rows.length?chunk:'Нет подключённых пользователей.'});
+    }
+    if(targetId&&(replyText||m.photo?.length)){
+     const target=state.links[targetId].chat;
+     const r=m.photo?.length?await botCall(env,'sendPhoto',{chat_id:target,photo:m.photo.at(-1).file_id,caption:('Ответ администратора\n'+replyText).slice(0,1024)}):await botCall(env,'sendMessage',{chat_id:target,text:('Ответ администратора\n'+replyText).slice(0,4000)});
+     if(!r.ok)return json(env,{error:'telegram_failed'},502);
+     await record(env,'admin',targetId,replyText,!!m.photo?.length,'tg-update-'+u.update_id);
+     const user=db.users.find(v=>v.id===targetId);
+     const confirmation=await botCall(env,'sendMessage',{chat_id:chat,text:'✅ Ответ отправлен: '+user.first+' '+user.last+' (@'+alias(targetId)+')'});
+     if(confirmation.ok)await env.DB.put('telegram:reply:'+confirmation.result.message_id,JSON.stringify({uid:targetId,chat,bot:state.bot}),{expirationTtl:7*86400});
+    }else if(text!=='/people')await botCall(env,'sendMessage',{chat_id:chat,text:targetId?'Введите текст или прикрепите фото.':'Получатель не найден. Ответьте свайпом на сообщение поддержки или используйте @псевдоним текст. Список: /people.'});
    }
    await env.DB.put(key,'true',{expirationTtl:2*86400});return json(env,{ok:true});
   }
@@ -132,7 +161,7 @@ export function telegramRoutes({json,readToken,getDb}) {
   if(path==='/telegram/support'){
    if(admin||!state.links[uid]||!state.links.admin)return err('not_connected');const u=db.users.find(x=>x.id===uid);
    const chat=state.links.admin.chat;
-   const r=await deliver(env,chat,('✉️ '+u.first+' '+u.last+'\n\n'+text).slice(0,4000),photo);
+   const r=await deliver(env,chat,('✉️ '+u.first+' '+u.last+'\n@'+alias(uid)+'\n\n'+text).slice(0,4000),photo);
    if(!r.ok)return err('telegram_failed',502);
    await env.DB.put('telegram:reply:'+r.result.message_id,JSON.stringify({uid,chat,bot:state.bot}),{expirationTtl:7*86400});await record(env,uid,'admin',text,!!photo);return ok({});
   }
