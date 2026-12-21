@@ -1,3 +1,4 @@
+import {walletRoutes} from './wallet.mjs';
 import {backupRoute} from './backup.mjs';
 import {googleRoutes} from './google.mjs';
 import {telegramRoutes,telegramAccountNotice} from './telegram.mjs';
@@ -427,6 +428,7 @@ async function syncUser(env,request){
  if(JSON.stringify(state).length>850000)return json(env,{error:'sync_too_large'},413);
  await env.DB.put(key,JSON.stringify(state));return json(env,state);
 }
+const wallet=walletRoutes({json,readToken});
 const telegram=telegramRoutes({json,readToken,getDb});
 const google=googleRoutes({json,readToken,getDb,saveDb,newId,userLogin,audit,revoke});
 export default {
@@ -438,6 +440,7 @@ export default {
       if (url.pathname.startsWith('/auth/google/')) return await google(env,request,url);
       if (url.pathname.startsWith('/telegram/')) return await telegram(env,request,url);
       if (url.pathname === '/login' && request.method === 'POST') return await login(env, request);
+      if (url.pathname === '/me/wallet' && ['GET','POST'].includes(request.method)) return await wallet(env,request);
       if (url.pathname === '/sync' && ['GET','POST'].includes(request.method)) return await syncUser(env,request);
       if (url.pathname === '/me/banks' && request.method === 'GET') { const tk=await readToken(env,request);if(!tk)return json(env,{error:'unauthorized'},401);return json(env,{banks:await env.DB.get(BANK_KEY,'json')}); }
       if (url.pathname === '/me' && request.method === 'GET') {
