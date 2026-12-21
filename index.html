@@ -806,7 +806,7 @@ input.sw:checked::after{transform:translateX(20px);background:#1b1608}
 .need-out .nrow b{color:var(--cream);font-variant-numeric:tabular-nums;text-align:right}
 .need-out .nrow b.positive{color:var(--green)}.need-out .nrow b.negative{color:var(--red)}
 /* скрыть суммы */
-body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-sums .readout .stat b,body.hide-sums #histList .hp,body.hide-sums #histList .ht b,body.hide-sums #histList .hsub,body.hide-sums #histList pre,body.hide-sums .hstat b,body.hide-sums .need-out b{filter:blur(9px);-webkit-user-select:none;user-select:none;transition:filter .2s}
+body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-sums .readout .stat b,body.hide-sums #histList .hp,body.hide-sums #histList .ht b,body.hide-sums #histList .hsub,body.hide-sums #histList pre,body.hide-sums .hstat b,body.hide-sums .need-out b,body.hide-sums #haDetails,body.hide-sums #haChart,body.hide-sums #saResult{filter:blur(9px);-webkit-user-select:none;user-select:none;transition:filter .2s}
 </style>
 </head>
 <body class="locked">
@@ -907,13 +907,13 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
   <p class="adm-note only-static">Изменения сохраняются на этом устройстве сразу. Чтобы их увидели остальные, скопируйте users.json ниже и вставьте в файл users.json в репозитории рядом со страницей.</p>
   <div class="card adm-card">
    <p class="cap">Пользователи</p>
-   <div id="admList"></div>
+   <div id="admList"></div><div id="staffAnalytics" hidden style="margin-top:18px"><h3>Статистика сотрудников</h3><p class="hint">По сохранённым расчётам (до 200 на аккаунт), не по банковским выпискам. Время Еревана.</p><select id="saPeriod" class="txt"><option value="today">Сегодня</option><option value="week">7 дней</option><option value="month">Месяц</option><option value="all">Всё</option><option value="custom">Свой период</option></select><div style="display:flex;gap:8px;flex-wrap:wrap"><label>С <input type="date" class="txt" id="saFrom"></label><label>По <input type="date" class="txt" id="saTo"></label></div><button type="button" class="ghost" id="saLoad">Обновить статистику</button><div id="saResult" class="hint"></div></div>
    <button id="admAdd" type="button">Добавить пользователя</button>
    <button class="ghost" id="admAudit" type="button">Журнал действий</button><div id="auditList" style="max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></div>
   </div>
   <div class="card adm-card" id="admBanksCard">
    <p class="cap">Банки</p>
-   <p class="hint" id="bankState">Список для выбора в калькуляторе. Перетащите банк за ⠿ или используйте стрелки ↑ ↓. Правки сразу действуют на этом устройстве.</p>
+   <p class="hint" id="bankState">Список для выбора в калькуляторе. Перетащите банк за ⠿ или используйте стрелки ↑ ↓. Правки сохраняются на сервере и применяются у всех пользователей.</p>
    <p class="lbl">Российские банки</p>
    <div id="admBanksRu"></div>
    <div class="addrow"><input class="txt" id="addRu" type="text" maxlength="60" placeholder="Новый банк" autocomplete="off"><button id="addRuBtn" type="button">Добавить</button></div>
@@ -1025,7 +1025,7 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
   <div class="sheet-head"><h2 id="histTitle">История результатов</h2><button class="iconbtn" id="closeHist" type="button" aria-label="Закрыть" style="margin:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="hsum" id="hSum">
    <div class="hseg" id="hPer"><button type="button" data-p="today">Сегодня</button><button type="button" data-p="week">Неделя</button><button type="button" data-p="month">Месяц</button><button type="button" data-p="all" class="on">Всё</button></div>
-   <div class="hstat" id="hStat"></div>
+   <div style="display:flex;gap:8px;flex-wrap:wrap"><label>С <input id="haFrom" type="date" class="txt"></label><label>По <input id="haTo" type="date" class="txt"></label><button id="haApply" class="ghost" type="button">Период</button></div><div class="hstat" id="hStat"></div><div id="haDetails" class="hint"></div><div id="haChart" style="min-height:100px"></div>
    <input class="txt" id="hSearch" type="search" inputmode="search" autocomplete="off" placeholder="🔍 Поиск: сумма, дата, банк, описание">
    <div class="hseg" id="hKind"><button type="button" data-k="all" class="on">Все</button><button type="button" data-k="plus">Плюс</button><button type="button" data-k="minus">Минус</button></div>
   </div>
@@ -1291,7 +1291,7 @@ function enter(user){
  me=user;loadPrefs();
  applyRateLock();
  document.body.classList.remove('locked');
- renderGreeting();renderSettings();render();startRate();window.moneraSyncEnter?.();
+ renderGreeting();renderSettings();render();startRate();window.moneraSyncEnter?.();window.moneraBanksRefresh?.();
 }
 const LOCK_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 const rateLocked=()=>!!me&&me.canPct===false;
@@ -1397,7 +1397,7 @@ document.querySelectorAll('.opt').forEach(b=>b.addEventListener('click',()=>{
  if(m==='nick'&&!p.nick){$('modeHint').textContent='Сначала задайте никнейм выше.';return}
  p.mode=m;savePrefs();renderSettings();renderGreeting();
 }));
-function doLogout(){
+function doLogout(){if($('saResult'))$('saResult').replaceChildren();bankReady=false;
  window.moneraSyncLeave?.();
  const wasAdm=!!admToken||!!(me&&me.id==='admin');
  const tk=userToken();
@@ -1426,7 +1426,7 @@ async function openAdmin(){
    admToken=null;return}
   admList=r.data.users.map(u=>({...u}));admRoot=r.data.root!==false;admActor=r.data.actor||'admin';
  }else admList=USERS.map(u=>({...u}));
- document.body.classList.add('admin');$('backupPanel').hidden=!SERVER||!admRoot;renderAdmin();renderGh();renderAdmBanks();renderTg();refreshTgReg();tgCheckPublished();$('adm').scrollTop=0;
+ document.body.classList.add('admin');$('backupPanel').hidden=!SERVER||!admRoot;renderAdmin();renderGh();renderAdmBanks();window.moneraBanksRefresh?.();renderTg();refreshTgReg();tgCheckPublished();$('adm').scrollTop=0;
 }
 function closeAdmin(){closeEdit();doLogout();$('auditList').textContent='';$('pw').focus()}
 function saveUsers(){
@@ -1436,6 +1436,7 @@ function saveUsers(){
  ghPush('Обновление списка пользователей');
 }
 function renderAdmin(){
+ $('staffAnalytics').hidden=!admRoot;if(!admRoot)$('saResult').replaceChildren();
  const box=$('admList');box.textContent='';
  if(!admList.length){const p=document.createElement('p');p.className='hint';p.textContent='Пользователей нет. Добавьте первого.';box.appendChild(p)}
  admList.forEach(u=>{
@@ -1806,6 +1807,7 @@ $('copy').addEventListener('click',async()=>{
 const DEF_BANKS_AM=['Acba Bank','Альфа Банк (Беларусь) (ARM)','AmeriaBank','Amio','AraratBank','Ardshinbank','Armeconombank','ArmSwissBank','Artsakhbank','Беларусбанк (ARM)','Белгазпромбанк (ARM)','Белорусский банк (ARM)','Byblos Bank Armenia','Converse Bank','EasyWallet','Evocabank','Fast Bank','Fast Shift','ID Bank','Inecobank','Mellat Bank','Mobidram','Monet','Tellcell Wallet','Unibank','ВТБ Банк'];
 const DEF_BANKS_RU=['Сбербанк','Т-Банк','Альфа-Банк','ВТБ','Газпромбанк','Райффайзен','Совкомбанк','Россельхозбанк','Банк Открытие','Промсвязьбанк','МТС Банк'];
 let BANKS_AM=DEF_BANKS_AM.slice(),BANKS_RU=DEF_BANKS_RU.slice();
+let bankDisabled={ru:[],am:[]},bankRevision=0,bankReady=false,bankBusy=false;
 const normBanks=j=>{
  if(!j||!Array.isArray(j.ru)||!Array.isArray(j.am))return null;
  const c=a=>[...new Set(a.map(x=>String(x).trim().slice(0,60)).filter(Boolean))];
@@ -1819,7 +1821,7 @@ async function loadBanks(){
   if(r.ok){const n=normBanks(await r.json());if(n){BANKS_RU=n.ru;BANKS_AM=n.am}}
  }catch(e){}finally{clearTimeout(t)}
 }
-loadBanks();
+const initialBankLoad=loadBanks();
 
 /* ---------- админка: банки ---------- */
 let armedBank=null,armTimer=null,banksResetArmed=false;
@@ -1871,7 +1873,7 @@ function renderAdmBanks(){
      if(v!==name&&arr.some(x=>x!==name&&x.toLowerCase()===v.toLowerCase())){setBankState('Такой банк уже есть в списке.','bad');return}
      editBank=null;
      if(v===name){renderAdmBanks();return}
-     arr[arr.indexOf(name)]=v;
+     arr[arr.indexOf(name)]=v;bankDisabled[k]=bankDisabled[k].map(x=>x===name?v:x);
      saveBankLists('Переименован банк: '+name+' → '+v);
     };
     ok.addEventListener('click',commit);no.addEventListener('click',cancel);
@@ -1881,6 +1883,7 @@ function renderAdmBanks(){
    }
    const sp=document.createElement('span');sp.textContent=name;
    const grp=document.createElement('div');grp.className='bbtns';
+   const toggle=mkBtn(bankDisabled[k].includes(name)?'Включить':'Отключить','ghost');toggle.onclick=()=>{bankDisabled[k]=bankDisabled[k].includes(name)?bankDisabled[k].filter(x=>x!==name):[...bankDisabled[k],name];saveBankLists('Статус банка');};if(bankDisabled[k].includes(name))sp.style.opacity='.55';
    const ed=mkBtn('Изменить','ghost');
    ed.addEventListener('click',()=>{editBank=key;armedBank=null;clearTimeout(armTimer);renderAdmBanks()});
    const armed=armedBank===key;
@@ -1891,20 +1894,35 @@ function renderAdmBanks(){
     const a=bankArr(k),ix=a.indexOf(name);if(ix>=0)a.splice(ix,1);
     saveBankLists('Удалён банк: '+name);
    });
-   addBankMove(row,k,name,box);grp.append(ed,del);row.append(sp,grp);box.appendChild(row);
+   addBankMove(row,k,name,box);grp.append(toggle,ed,del);row.append(sp,grp);box.appendChild(row);
   });
  });
  $('admBanksReset').textContent=banksResetArmed?'Точно вернуть? Нажмите ещё раз':'Вернуть стандартные списки';
  if(focusEl){focusEl.focus();focusEl.select()}
 }
-function saveBankLists(msg){
- store.set('monera_banklist_local',JSON.stringify({v:1,ru:BANKS_RU,am:BANKS_AM}));
- banksResetArmed=false;
- renderAdmBanks();
- const c=loadGh();
- if(c&&c.token)ghPushBanks(msg);
- else setBankState('Сохранено на этом устройстве. Чтобы увидели остальные, подключите GitHub ниже или скопируйте banks.json в репозиторий.','ok');
+function bankToken(){return admToken||userToken()}
+function applyGlobalBanks(b){BANKS_RU=b.ru.slice();BANKS_AM=b.am.slice();bankDisabled=b.disabled||{ru:[],am:[]};bankRevision=b.revision;bankReady=true;}
+async function refreshGlobalBanks(force=false){
+ await initialBankLoad;const token=bankToken();if(!token||bankBusy||(!force&&editBank))return false;
+ const r=await api('/me/banks',{token});if(token!==bankToken())return false;
+ if(!r.ok){if(force)setBankState('Не удалось загрузить общий список.','bad');return false;}
+ if(r.data.banks){const changed=!bankReady||bankRevision!==r.data.banks.revision||JSON.stringify([BANKS_RU,BANKS_AM,bankDisabled])!==JSON.stringify([r.data.banks.ru,r.data.banks.am,r.data.banks.disabled]);applyGlobalBanks(r.data.banks);if(changed||force)renderAdmBanks();setBankState('Общий список банков · сохранён на сервере.','ok');}
+ else {bankRevision=0;bankReady=true;if(force)setBankState('Общий список ещё не опубликован. Проверьте текущий список и нажмите «Опубликовать список».');}
+ return true;
 }
+async function saveBankLists(msg){
+ if(bankBusy)return;
+ if(!bankReady||!admToken){setBankState('Сначала загрузите общий список.','bad');await refreshGlobalBanks(true);return;}
+ bankBusy=true;banksResetArmed=false;
+ const token=admToken, card=$('admBanksCard');card.inert=true;
+ const body={ru:BANKS_RU.slice(),am:BANKS_AM.slice(),disabled:{ru:bankDisabled.ru.filter(x=>BANKS_RU.includes(x)),am:bankDisabled.am.filter(x=>BANKS_AM.includes(x))},revision:bankRevision};
+ try{const r=await api('/admin/banks',{token,method:'PUT',body});if(token!==admToken)return;if(r.ok){applyGlobalBanks(r.data);renderAdmBanks();setBankState('Сохранено для всех пользователей.','ok');}else{bankReady=false;setBankState(r.status===409?'Список изменён другим администратором. Загружаем актуальный.':'Не удалось сохранить.','bad');}}
+ finally{bankBusy=false;card.inert=false;if(!bankReady)await refreshGlobalBanks(true);}
+}
+const activeBanks=k=>bankArr(k).filter(x=>!bankDisabled[k].includes(x));
+$('admBanksReset').insertAdjacentHTML('beforebegin','<button type="button" class="ghost" id="bankPublish">Опубликовать список для всех</button>');
+$('bankPublish').onclick=()=>saveBankLists('Публикация');
+
 function addBank(k){
  const inp=$(k==='ru'?'addRu':'addAm'),v=inp.value.trim().slice(0,60);
  if(!v)return;
@@ -1919,7 +1937,7 @@ $('addRu').addEventListener('keydown',e=>{if(e.key==='Enter')addBank('ru')});
 $('addAm').addEventListener('keydown',e=>{if(e.key==='Enter')addBank('am')});
 $('admBanksReset').addEventListener('click',()=>{
  if(!banksResetArmed){banksResetArmed=true;renderAdmBanks();return}
- BANKS_RU=DEF_BANKS_RU.slice();BANKS_AM=DEF_BANKS_AM.slice();
+ BANKS_RU=DEF_BANKS_RU.slice();BANKS_AM=DEF_BANKS_AM.slice();bankDisabled={ru:[],am:[]};
  saveBankLists('Стандартные списки банков');
 });
 $('admBanksCopy').addEventListener('click',async()=>{
@@ -1936,13 +1954,13 @@ function adminCalc(){
  if(!me||me.id!==(admUser?.id||'admin')){
   me=admUser||ADMIN_USER;loadPrefs();applyRateLock();
   document.body.classList.remove('locked');
-  renderGreeting();renderSettings();render();startRate();window.moneraSyncEnter?.();
+  renderGreeting();renderSettings();render();startRate();window.moneraSyncEnter?.();window.moneraBanksRefresh?.();
  }
  window.scrollTo(0,0);
 }
 function backToAdmin(){
  document.body.classList.add('admin');
- renderAdmin();renderAdmBanks();renderTg();refreshTgReg();tgCheckPublished();$('adm').scrollTop=0;
+ renderAdmin();renderAdmBanks();window.moneraBanksRefresh?.();renderTg();refreshTgReg();tgCheckPublished();$('adm').scrollTop=0;
 }
 $('admCalc').addEventListener('click',adminCalc);
 $('toAdm').addEventListener('click',backToAdmin);
@@ -1960,7 +1978,7 @@ function renderBankList(){
  };
  if(!q&&bankCur)mk('Не выбрано','','clear');
  bankList.filter(n=>!q||n.toLowerCase().includes(q)).forEach(n=>mk(n,n));
- if(q&&!bankList.some(n=>n.toLowerCase()===q))mk('Использовать «'+raw+'»',null);
+ if(q&&!bankList.some(n=>n.toLowerCase()===q)&&!bankDisabled[$('bankTitle').textContent.includes('РФ')?'ru':'am'].some(n=>n.toLowerCase()===q))mk('Использовать «'+raw+'»',null);
 }
 function openBankPicker(title,list,cur,cb){
  bankCb=cb;bankList=list;bankCur=cur||'';
@@ -1971,8 +1989,8 @@ $('bankSearch').addEventListener('input',renderBankList);
 $('closeBank').addEventListener('click',()=>{bankCb=null;bankSheet.classList.remove('open')});
 bankSheet.addEventListener('click',e=>{if(e.target===bankSheet){bankCb=null;bankSheet.classList.remove('open')}});
 const setBank=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new Event('input'))};
-$('bankFrom').addEventListener('click',()=>openBankPicker('Из банка (РФ)',BANKS_RU,$('bankFrom').value,v=>setBank('bankFrom',v)));
-$('bankTo').addEventListener('click',()=>openBankPicker('В банк (Армения)',BANKS_AM,$('bankTo').value,v=>setBank('bankTo',v)));
+$('bankFrom').addEventListener('click',()=>openBankPicker('Из банка (РФ)',activeBanks('ru'),$('bankFrom').value,v=>setBank('bankFrom',v)));
+$('bankTo').addEventListener('click',()=>openBankPicker('В банк (Армения)',activeBanks('am'),$('bankTo').value,v=>setBank('bankTo',v)));
 try{const bk=JSON.parse(store.get('monera_banks')||'{}');$('bankFrom').value=bk.from||'';$('bankTo').value=bk.to||''}catch(e){}
 ['bankFrom','bankTo'].forEach(id=>$(id).addEventListener('input',()=>store.set('monera_banks',JSON.stringify({from:$('bankFrom').value,to:$('bankTo').value}))));
 
@@ -2012,7 +2030,7 @@ function renderHist(){
   const t=document.createElement('time');t.dateTime=new Date(it.ts).toISOString();t.textContent=fmtSec(it.ts);
   const bk=document.createElement('div');bk.className='hbanks';
   const fi=document.createElement('input'),ti=document.createElement('input');
-  [[fi,'Из банка (РФ)',BANKS_RU,it.from],[ti,'В банк (Армения)',BANKS_AM,it.to]].forEach(([el,ph,list,v])=>{el.type='text';el.className='txt';el.placeholder=ph;el.readOnly=true;el.setAttribute('inputmode','none');el.autocomplete='off';el.value=v||'';el.addEventListener('click',()=>openBankPicker(ph,list,el.value,x=>{el.value=x;saveBanks()}))});
+  [[fi,'Из банка (РФ)',activeBanks('ru'),it.from],[ti,'В банк (Армения)',activeBanks('am'),it.to]].forEach(([el,ph,list,v])=>{el.type='text';el.className='txt';el.placeholder=ph;el.readOnly=true;el.setAttribute('inputmode','none');el.autocomplete='off';el.value=v||'';el.addEventListener('click',()=>openBankPicker(ph,list,el.value,x=>{el.value=x;saveBanks()}))});
   bk.append(fi,ti);
   const nt=document.createElement('input');nt.type='text';nt.className='txt';nt.maxLength=300;nt.placeholder='📝 Описание операции (необязательно)';nt.value=it.note||'';
   let noteTimer;
@@ -2795,17 +2813,20 @@ function tradeArt(good){
 </script>
 <script>
 /* ===== сводка, поиск и фильтры истории, Excel, обратный расчёт, скрыть суммы ===== */
-const hf={per:'all',kind:'all',q:''};
+const hf={per:'all',kind:'all',q:'',from:0,to:Infinity};
+const yerevanDay=ts=>new Date(ts+4*3600000).toISOString().slice(0,10);
+const dayStart=str=>Date.parse(str+'T00:00:00+04:00');
+function periodRange(per){const day=yerevanDay(Date.now()),start=dayStart(day);return {from:per==='today'?start:per==='week'?start-6*864e5:per==='month'?dayStart(day.slice(0,7)+'-01'):0,to:per==='all'?8640000000000000:start+864e5};}
+function customRange(a,b){const from=a?dayStart(a):0,to=b?dayStart(b)+864e5:8640000000000000;return Number.isFinite(from)&&Number.isFinite(to)&&from<to?{from,to}:null;}
 const nf=(n,d)=>Number(n).toLocaleString('ru-RU',{minimumFractionDigits:d,maximumFractionDigits:d});
 const numFrom=t=>{const m=/·\s*([\d\s\u00a0\u202f.,]+?)\s*₽/.exec(t||'');return m?Number(m[1].replace(/[\s\u00a0\u202f]/g,'').replace(',','.'))||0:0};
 const itemRub=it=>it.rub>0?it.rub:numFrom(it.title);
 const itemUsdPlat=it=>it.usdPlat>0?it.usdPlat:(Math.abs(it.pct)>0.0001?it.profit/it.pct*100:0);
 function histFiltered(all){
- const now=new Date(),d0=new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime();
- const from={today:d0,week:d0-6*864e5,month:new Date(now.getFullYear(),now.getMonth(),1).getTime(),all:0}[hf.per]||0;
+ const {from,to}=hf.per==='custom'?hf:periodRange(hf.per);
  const q=hf.q.trim().toLowerCase().replace(/[\u00a0\u202f]/g,' ').replace(/\s+/g,' '),qn=q.replace(/\s/g,'');
  return all.filter(it=>{
-  if(it.ts<from)return false;
+  if(it.ts<from||it.ts>=to)return false;
   if(hf.kind==='plus'&&!(it.profit>0.005))return false;
   if(hf.kind==='minus'&&!(it.profit<-0.005))return false;
   if(q){
@@ -2819,11 +2840,14 @@ function histStat(list){
  const box=$('hStat');box.textContent='';
  const n=list.length,profit=list.reduce((a,x)=>a+(x.profit||0),0),rub=list.reduce((a,x)=>a+itemRub(x),0);
  const plat=list.reduce((a,x)=>a+itemUsdPlat(x),0),roi=plat>0?profit/plat*100:0;
- [['Записей',String(n),''],['Оборот',nf(rub,0)+' ₽',''],['Прибыль',(profit>0?'+':'')+nf(profit,2)+' USD',profit>0.005?'positive':profit<-0.005?'negative':''],['Доходность',n?(roi>0?'+':'')+nf(roi,2)+'%':'—',roi>0.005?'positive':roi<-0.005?'negative':'']].forEach(([l,v,c])=>{
+ const unknown=list.some(x=>!Number.isFinite(x.usdPlat)||x.usdPlat<=0);
+ [['Записей',String(n),''],['Оборот',nf(rub,0)+' ₽',''],['Прибыль',(profit>0?'+':'')+nf(profit,2)+' USD',profit>0.005?'positive':profit<-0.005?'negative':''],['Доходность',n&&!unknown&&plat>0?(roi>0?'+':'')+nf(roi,2)+'%':'—',roi>0.005?'positive':roi<-0.005?'negative':'']].forEach(([l,v,c])=>{
   const d=document.createElement('div'),s=document.createElement('small'),b=document.createElement('b');
   s.textContent=l;b.textContent=v;if(c)b.className=c;d.append(s,b);box.appendChild(d);
  });
+ if(typeof drawPersonalAnalytics==='function')drawPersonalAnalytics(list);
 }
+$('haApply').onclick=()=>{const range=customRange($('haFrom').value,$('haTo').value);if(!range){showToast('Проверьте даты');return;}Object.assign(hf,range,{per:'custom'});$('hPer').querySelectorAll('button').forEach(x=>x.classList.remove('on'));renderHist();};
 $('hPer').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;hf.per=b.dataset.p;$('hPer').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));renderHist()});
 $('hKind').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;hf.kind=b.dataset.k;$('hKind').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));renderHist()});
 $('hSearch').addEventListener('input',()=>{hf.q=$('hSearch').value;renderHist()});
@@ -3017,6 +3041,18 @@ bind('backupRefresh',refresh);bind('backupCreate',async()=>{msg('Создаём 
 bind('backupDownload',async()=>{const name=el('backupSelect').value;if(!name)return msg('Выберите копию.');const r=await req('download',{name});if(!r.ok)return msg(err(r));const a=document.createElement('a');const url=URL.createObjectURL(new Blob([JSON.stringify(r.data.backup)],{type:'application/json'}));a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);msg('Зашифрованная копия подготовлена к скачиванию.');});
 bind('backupRestore',async()=>{const password=el('backupPassword').value,name=el('backupSelect').value,file=el('backupFile').files[0];el('backupPassword').value='';if(!password||(!name&&!file))return msg('Введите пароль и выберите копию.');if(!confirm('ВНИМАНИЕ: текущие постоянные данные будут заменены содержимым копии. Все обычные сессии завершатся. Продолжить?'))return;let backup;if(file){if(file.size>12*1024*1024)return msg('Файл слишком большой.');backup=JSON.parse(await file.text());}msg('Восстанавливаем…');const r=await req('restore',{name,backup,password,confirm:'RESTORE'});if(!r.ok)return msg(err(r));el('backupFile').value='';alert('Данные восстановлены. Страховочная копия: '+r.data.safety+'. Войдите заново.');location.reload();});
 })();
+</script>
+<script>
+function drawPersonalAnalytics(list){
+ const d=$('haDetails'),box=$('haChart');box.replaceChildren();if(!list.length){d.textContent='Нет данных за период.';return;}
+ const profits=list.map(x=>Number(x.profit)||0);d.textContent='Плюсовых: '+profits.filter(x=>x>0.005).length+' · Минусовых: '+profits.filter(x=>x<-0.005).length+' · Лучший: '+nf(Math.max(...profits),2)+' USD · Худший: '+nf(Math.min(...profits),2)+' USD';
+ const sums=new Map();for(const x of list){if(!Number.isFinite(x.ts))continue;const k=yerevanDay(x.ts);sums.set(k,(sums.get(k)||0)+(Number(x.profit)||0));}let total=0;const points=[...sums].sort(([a],[b])=>a.localeCompare(b)).map(([date,v])=>({date,v:total+=v}));if(!points.length)return;
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 320 120');svg.setAttribute('width','100%');svg.setAttribute('role','img');svg.setAttribute('aria-label','Накопленная прибыль по дням');const lo=Math.min(0,...points.map(p=>p.v)),hi=Math.max(0,...points.map(p=>p.v)),y=v=>100-(v-lo)/(hi-lo||1)*80;
+ const line=document.createElementNS(ns,'path');line.setAttribute('d','M12 '+y(0)+' H308');line.setAttribute('stroke','#777');line.setAttribute('fill','none');svg.append(line);
+ const path=document.createElementNS(ns,'path');path.setAttribute('d','M12 '+y(0)+' '+points.map((p,i)=>'L'+(12+296*(i+1)/points.length)+' '+y(p.v)).join(' '));path.setAttribute('stroke','#d6b46a');path.setAttribute('stroke-width','2.5');path.setAttribute('fill','none');svg.append(path);const label=document.createElement('div');label.className='hint';label.textContent='Накопленная прибыль · '+points[0].date+' — '+points.at(-1).date+' · '+nf(total,2)+' USD';box.append(label,svg);
+}
+window.moneraBanksRefresh=()=>refreshGlobalBanks(true);setInterval(()=>{if(!document.hidden&&bankToken())refreshGlobalBanks()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&bankToken())refreshGlobalBanks()});
+$('saLoad').onclick=async()=>{const token=admToken;if(!admRoot||!token)return;const result=$('saResult'),button=$('saLoad'),range=$('saPeriod').value==='custom'?customRange($('saFrom').value,$('saTo').value):periodRange($('saPeriod').value);if(!range){result.textContent='Проверьте даты.';return;}button.disabled=true;result.textContent='Загрузка…';let offset=0,rows=[];try{do{const r=await api('/admin/analytics?'+new URLSearchParams({...range,offset}),{token,timeout:45000});if(token!==admToken||!admRoot)return;if(!r.ok){result.textContent='Не удалось загрузить статистику.';return;}rows.push(...r.data.rows);offset=r.data.next;}while(offset!==null);result.replaceChildren();const add=(tag,text,parent=result)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e};add('p','Всего: '+rows.length+' сотрудников · '+rows.reduce((a,x)=>a+x.count,0)+' расчётов · '+nf(rows.reduce((a,x)=>a+x.rub,0),0)+' ₽ · '+nf(rows.reduce((a,x)=>a+x.profit,0),2)+' USD');for(const x of rows.sort((a,b)=>b.profit-a.profit)){const card=add('div','');card.className='brow';card.style.cssText='display:block;margin:6px 0';add('b',x.name+(x.blocked?' · заблокирован':''),card);add('div',x.count+' расчётов · '+nf(x.rub,0)+' ₽ · '+nf(x.profit,2)+' USD · ROI '+(x.roi===null?'—':nf(x.roi,2)+'%'),card);add('small','Активность: '+(x.lastSeen?new Date(x.lastSeen).toLocaleString('ru-RU',{timeZone:'Asia/Yerevan'}):'—')+(x.limited?' · история ограничена 200 записями':''),card);}}finally{button.disabled=false;}};
 </script>
 </body>
 </html>

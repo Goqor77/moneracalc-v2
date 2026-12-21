@@ -114,6 +114,16 @@ async function login(env, request) {
   return json(env, await userLogin(env,db,u));
 }
 
+
+const BANK_KEY='banks:global:v1';
+function cleanBanks(b){
+ if(!b||!Array.isArray(b.ru)||!Array.isArray(b.am))return null;
+ const out={};
+ for(const k of ['ru','am']){const arr=b[k];if(arr.length>200||arr.some(x=>typeof x!=='string'||!x.trim()||x.length>60))return null;out[k]=arr.map(x=>x.trim());if(new Set(out[k].map(x=>x.toLowerCase())).size!==arr.length)return null;const off=b.disabled?.[k]||[];if(!Array.isArray(off)||off.some(x=>!out[k].includes(x)))return null;(out.disabled??={})[k]=[...new Set(off)];}return out;
+}
+function rangeOf(url){const start=Number(url.searchParams.get('from')||0),end=Number(url.searchParams.get('to')||8640000000000000);return Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=0&&end>start&&end<=8640000000000000?{start,end}:null;}
+function summarize(history,range){let count=0,profit=0,rub=0,usd=0,best=null,worst=null,positive=0,negative=0,unknown=0;for(const x of history||[]){if(!Number.isFinite(x.ts)||x.ts<range.start||x.ts>=range.end||!Number.isFinite(x.profit))continue;count++;profit+=x.profit;if(Number.isFinite(x.rub)&&x.rub>0)rub+=x.rub;else {const m=/·\s*([\d\s.,]+?)\s*₽/.exec(x.title||'');rub+=m?Number(m[1].replace(/\s/g,'').replace(',','.'))||0:0;}if(Number.isFinite(x.usdPlat)&&x.usdPlat>0)usd+=x.usdPlat;else unknown++;best=best===null?x.profit:Math.max(best,x.profit);worst=worst===null?x.profit:Math.min(worst,x.profit);if(x.profit>0.005)positive++;if(x.profit<-0.005)negative++;}return {count,profit,rub,usd,roi:usd>0&&!unknown?profit/usd*100:null,best,worst,positive,negative,unknown};}
+
 async function admin(env, request, url, ctx) {
   const tk = await readToken(env, request);
   if (!tk || tk.r !== 'a') return json(env, { error: 'unauthorized' }, 401);
@@ -124,6 +134,19 @@ async function admin(env, request, url, ctx) {
 
   if (path.startsWith('/admin/messages')) { const r = await adminMessages(env, request, ctx, url, db); if (r) return r; }
 
+  if(path==='/admin/banks'&&request.method==='PUT'){
+    const b=await request.json(), clean=cleanBanks(b);if(!clean)return json(env,{error:'bad_banks'},400);
+    const old=await env.DB.get(BANK_KEY,'json');if(b.revision!==(old?.revision||0))return json(env,{error:'conflict'},409);
+    const next={...clean,revision:(old?.revision||0)+1};await env.DB.put(BANK_KEY,JSON.stringify(next));return json(env,next);
+  }
+  if(path==='/admin/analytics'&&request.method==='GET'){
+    if(tk.s!=='admin')return json(env,{error:'forbidden'},403);
+    const range=rangeOf(url);if(!range)return json(env,{error:'bad_range'},400);
+    const offset=Number(url.searchParams.get('offset')||0);if(!Number.isSafeInteger(offset)||offset<0)return json(env,{error:'bad_range'},400);
+    const users=db.users.slice(offset,offset+20);const rows=[];
+    for(let i=0;i<users.length;i+=5){rows.push(...await Promise.all(users.slice(i,i+5).map(async u=>{const st=await env.DB.get('sync:'+u.id,'json');return {id:u.id,name:u.first+' '+u.last,blocked:!!u.blocked,lastSeen:u.lastSeen||0,limited:(st?.history?.length||0)>=200,...summarize(st?.history,range)};})));}
+    return json(env,{rows,next:offset+20<db.users.length?offset+20:null});
+  }
   if (path === '/admin/users' && request.method === 'GET') return json(env, list());
   if (path === '/admin/audit' && request.method === 'GET') return json(env,{events:db.audit||[]});
   if (path === '/admin/account' && request.method === 'POST') {
@@ -416,6 +439,7 @@ export default {
       if (url.pathname.startsWith('/telegram/')) return await telegram(env,request,url);
       if (url.pathname === '/login' && request.method === 'POST') return await login(env, request);
       if (url.pathname === '/sync' && ['GET','POST'].includes(request.method)) return await syncUser(env,request);
+      if (url.pathname === '/me/banks' && request.method === 'GET') { const tk=await readToken(env,request);if(!tk)return json(env,{error:'unauthorized'},401);return json(env,{banks:await env.DB.get(BANK_KEY,'json')}); }
       if (url.pathname === '/me' && request.method === 'GET') {
         const tk = await readToken(env, request,true);
         if(tk?.denied) return json(env,{error:tk.denied},403);
