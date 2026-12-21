@@ -1,3 +1,4 @@
+import {commands,commandText,extraHelp,extraAdminHelp} from './telegram-commands.mjs';
 import {timingSafeEqual,randomUUID,createHash} from 'node:crypto';
 import {settings,signals,saveSignals,removeSignal,testSignal} from './p2p.mjs';
 // Server-only Telegram integration. No bot credentials returned to browsers.
@@ -74,7 +75,7 @@ export function telegramRoutes({json,readToken,getDb}) {
    const key='telegram:update:'+u.update_id;if(await env.DB.get(key,'json'))return json(env,{ok:true});
    const db=await getDb(env),active=new Set(['admin',...db.users.filter(x=>!x.blocked).map(x=>x.id)]),chat=String(m.chat.id),text=String(m.text||m.caption||'').slice(0,4000);
    const save=()=>env.DB.put('telegram:v2',JSON.stringify(state));
-   const command=/^\/(help|people|off)(?:@[A-Za-z0-9_]+)?\s*$/i.exec(text.trim())?.[1].toLowerCase();
+   const command=new RegExp('^/(help|people|off|'+commands+')(?:@[A-Za-z0-9_]+)?\\s*$','i').exec(text.trim())?.[1].toLowerCase();
    const isRoot=chat===state.links?.admin?.chat;
    const startCommand=/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+(.*))?$/i.exec(text.trim());
    if(startCommand){
@@ -90,8 +91,13 @@ export function telegramRoutes({json,readToken,getDb}) {
     if(!sent.ok)return json(env,{error:'telegram_failed'},502);
    }
    else if(command==='help'){
-    const sent=await botCall(env,'sendMessage',{chat_id:chat,text:isRoot?adminHelp:userHelp});
+    const sent=await botCall(env,'sendMessage',{chat_id:chat,text:isRoot?adminHelp+extraHelp+extraAdminHelp:userHelp+extraHelp});
     if(!sent.ok)return json(env,{error:'telegram_failed'},502);
+   }
+   else if(command&&commands.split('|').includes(command)){
+    const id=isRoot?'admin':Object.entries(state.links||{}).find(([id,v])=>active.has(id)&&v.chat===chat)?.[0];
+    let answer;try{answer=await commandText(env,command,{id,root:isRoot,db})}catch{answer='Не удалось получить данные. Повторите позже.';}
+    await botCall(env,'sendMessage',{chat_id:chat,text:answer.slice(0,4000)});
    }
    else if(command==='off'){let removed=false;for(const id of Object.keys(state.links||{}))if(state.links[id].chat===chat){delete state.links[id];await removeSignal(env,id);removed=true}await save();await botCall(env,'sendMessage',{chat_id:chat,text:removed?'Telegram отключён. Ваш P2P-сигнал удалён. Для повторного подключения откройте сайт Monera.':'Telegram не подключён. Инструкция: /help.'});}
    else if(command==='people'&&!isRoot){await botCall(env,'sendMessage',{chat_id:chat,text:'Команда недоступна. Список ваших команд: /help.'});}

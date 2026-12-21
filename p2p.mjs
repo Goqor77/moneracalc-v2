@@ -1,3 +1,4 @@
+import {addNotice} from './notifications.mjs';
 const norm=x=>String(x??'').trim().toLowerCase();
 const fmt=x=>Number(x).toLocaleString('ru-RU',{maximumFractionDigits:2});
 const KEY='p2p:signals:v2', RATES='p2p:rates:v2', HIST='p2p:history:v2';
@@ -44,7 +45,7 @@ export async function tick(env,call){
   checked++;const ad=pickBest(data.buy,a),best=ad?.price??Infinity,last=a.last||0,rem=a.rem||0,elapsed=(now-(a.ts||0))/60000;let text='',next;
   if(best<=a.price){const fresh=!last||best<last,remind=!fresh&&a.ts&&rem<3&&elapsed>=(rem===0?10:30);if(fresh||remind){text=(fresh?'📉 USDT/AMD: '+(last?'цена стала ниже: ':'достигнут порог: '):'⏰ USDT/AMD: выгодная цена сохраняется: ')+fmt(best)+' AMD\nПродавец: '+(ad.name||'—')+'\nЛимит: '+fmt(ad.min)+' – '+fmt(ad.max)+' AMD\nБанки: '+ad.pay.join(', ')+'\nВаш порог: '+fmt(a.price)+' AMD'+(a.amount?'\nВаша сумма: '+fmt(a.amount)+' AMD':'');next={last:fresh?best:last,ts:now,rem:fresh?0:rem+1}}}
   else if(last){text='📈 USDT/AMD: подходящая цена больше не ниже порога '+fmt(a.price)+' AMD. '+(Number.isFinite(best)?'Сейчас '+fmt(best)+' AMD.':'Подходящих объявлений нет.');next={last:0,ts:0,rem:0}}
-  if(!text)continue;const r=await call('sendMessage',{chat_id:link.chat,text:text.slice(0,4000),disable_notification:silent(a,now)});if(r.ok){Object.assign(a,next);await saveSignals(env,s);sent++}else failed++;
+  if(!text)continue;const r=await call('sendMessage',{chat_id:link.chat,text:text.slice(0,4000),disable_notification:silent(a,now)});if(r.ok){Object.assign(a,next);await saveSignals(env,s);sent++;try{await addNotice(env,uid,'p2p','Сигнал Binance P2P',text,{quiet:silent(a,now)})}catch{}}else failed++;
  }
  return {checked,sent,failed,updated:data.updated};
 }

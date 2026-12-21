@@ -1,3 +1,4 @@
+import {notificationRoutes,addNotice} from './notifications.mjs';
 import {reportRoutes} from './reports.mjs';
 import {walletRoutes} from './wallet.mjs';
 import {backupRoute} from './backup.mjs';
@@ -71,7 +72,7 @@ const adminPub = u => ({...pub(u), admin:!!u.admin, blocked:!!u.blocked, pending
 function audit(db, actor, action, target) { db.audit=[{ts:Date.now(),actor,action,target},...(db.audit||[])].slice(0,200); }
 function revoke(u){u.sessionVersion=(u.sessionVersion||0)+1;}
 async function userLogin(env,db,u){
- u.lastLogin=u.lastSeen=Date.now();await saveDb(env,db);
+ u.lastLogin=u.lastSeen=Date.now();await saveDb(env,db);try{await addNotice(env,u.id,'security','Безопасность аккаунта','Выполнен вход в ваш аккаунт Monera.')}catch{}
  const userToken=await signToken(env,'u',u.id,30*86400e3,u.sessionVersion||0);
  return u.admin?{role:'admin',token:await signToken(env,'a',u.id,2*3600e3,u.sessionVersion||0),userToken,user:pub(u)}:{role:'user',token:userToken,user:pub(u)};
 }
@@ -101,6 +102,7 @@ async function login(env, request) {
   const [a, b] = await Promise.all([sha256hex(norm(pw)), sha256hex(norm(env.ADMIN_PASSWORD || '\u0000none'))]);
   if (env.ADMIN_PASSWORD && safeEq(a, b)) {
     if (st) { try { await env.DB.delete('rl:' + ip); } catch (e) {} }
+    try{await addNotice(env,'admin','security','Безопасность аккаунта','Выполнен вход главного администратора.')}catch{}
     return json(env, { role: 'admin', token: await signToken(env, 'a', 'admin', 2 * 3600e3) });
   }
   const db = await getDb(env), pk = await pwKey(env, pw);
@@ -139,7 +141,7 @@ async function admin(env, request, url, ctx) {
   if(path==='/admin/banks'&&request.method==='PUT'){
     const b=await request.json(), clean=cleanBanks(b);if(!clean)return json(env,{error:'bad_banks'},400);
     const old=await env.DB.get(BANK_KEY,'json');if(b.revision!==(old?.revision||0))return json(env,{error:'conflict'},409);
-    const next={...clean,revision:(old?.revision||0)+1};await env.DB.put(BANK_KEY,JSON.stringify(next));return json(env,next);
+    const next={...clean,revision:(old?.revision||0)+1,updatedAt:Date.now()};await env.DB.put(BANK_KEY,JSON.stringify(next));return json(env,next);
   }
   if(path==='/admin/analytics'&&request.method==='GET'){
     if(tk.s!=='admin')return json(env,{error:'forbidden'},403);
@@ -164,7 +166,7 @@ async function admin(env, request, url, ctx) {
       case 'unlink_google': if(!u.pk&&!u.lh)return json(env,{error:'password_required'},400);delete u.googleSub;delete u.googleEmail;revoke(u);break;
       default:return json(env,{error:'bad_request'},400);
     }
-    audit(db,tk.s,b.action,u.id);await saveDb(env,db);try{await telegramAccountNotice(env,u.id,b.action)}catch{}return json(env,list());
+    audit(db,tk.s,b.action,u.id);await saveDb(env,db);try{const labels={block:'Аккаунт заблокирован.',unblock:'Аккаунт разблокирован.',grant:'Предоставлены права администратора.',revoke_admin:'Права администратора отозваны.',logout:'Ваши сессии завершены.',unlink_google:'Google отвязан от аккаунта.'};if(labels[b.action])await addNotice(env,u.id,'security','Статус аккаунта',labels[b.action])}catch{}try{await telegramAccountNotice(env,u.id,b.action)}catch{}return json(env,list());
   }
 
   if (path === '/admin/users' && request.method === 'PUT') {
@@ -379,6 +381,7 @@ async function pushRoutes(env, request, url) {
   return null;
 }
 
+let lastRateSave=0;
 async function rate(env) {
   const tries = [
     async () => {
@@ -391,7 +394,7 @@ async function rate(env) {
     }
   ];
   for (const t of tries) {
-    try { const p = await t(); if (isFinite(p) && p > 1 && p < 1000) return json(env, { symbol: 'USDT/RUB', close: p, ts: Date.now() }); } catch (e) {}
+    try { const p = await t(); if (isFinite(p) && p > 1 && p < 1000) {const ts=Date.now();if(ts-lastRateSave>60000){lastRateSave=ts;try{await env.DB.put('notice:rapira',JSON.stringify({close:p,ts}),{expirationTtl:86400})}catch{}}return json(env,{symbol:'USDT/RUB',close:p,ts});} } catch (e) {}
   }
   return json(env, { error: 'unavailable' }, 502);
 }
@@ -429,6 +432,7 @@ async function syncUser(env,request){
  if(JSON.stringify(state).length>850000)return json(env,{error:'sync_too_large'},413);
  await env.DB.put(key,JSON.stringify(state));return json(env,state);
 }
+const notifications=notificationRoutes({json,readToken,getDb});
 const reports=reportRoutes({json,readToken,getDb});
 const wallet=walletRoutes({json,readToken});
 const telegram=telegramRoutes({json,readToken,getDb});
@@ -442,6 +446,7 @@ export default {
       if (url.pathname.startsWith('/auth/google/')) return await google(env,request,url);
       if (url.pathname.startsWith('/telegram/')) return await telegram(env,request,url);
       if (url.pathname === '/login' && request.method === 'POST') return await login(env, request);
+      if (url.pathname === '/me/notifications' && ['GET','POST'].includes(request.method)) return await notifications(env,request);
       if (url.pathname === '/me/reports' && request.method === 'GET') return await reports(env,request,url);
       if (url.pathname === '/me/wallet' && ['GET','POST'].includes(request.method)) return await wallet(env,request);
       if (url.pathname === '/sync' && ['GET','POST'].includes(request.method)) return await syncUser(env,request);
