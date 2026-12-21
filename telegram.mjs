@@ -1,8 +1,53 @@
+import {timingSafeEqual,randomUUID} from 'node:crypto';
 import {settings,signals,saveSignals,removeSignal,testSignal} from './p2p.mjs';
 // Server-only Telegram integration. No bot credentials returned to browsers.
+export async function telegramAccountNotice(env,id,action){
+ const labels={block:'Ваш аккаунт заблокирован администрацией.',unblock:'Ваш аккаунт разблокирован.',grant:'Вам предоставлены права администратора.',revoke_admin:'Ваши права администратора отозваны.'};
+ if(!labels[action])return;
+ const state=await env.DB.get('telegram:v2','json');
+ if(state?.enabled&&state.links?.[id]&&env.TELEGRAM_BOT_TOKEN)await botCall(env,'sendMessage',{chat_id:state.links[id].chat,text:labels[action]});
+}
+async function botCall(env,method,body={}){
+ try{const multipart=body instanceof FormData;const r=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN.trim()+'/'+method,{method:'POST',...(multipart?{body}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(12000)});return await r.json()}catch{return {ok:false}}
+}
+async function record(env,from,to,text,photo=false,id=randomUUID()){
+ const m=await env.DB.get('msgs','json')||{list:[],adminSeen:0};
+ if(m.list.some(x=>x.id===id))return;
+ m.list=m.list.filter(x=>x.ts>Date.now()-7*86400000).slice(-999);
+ m.list.push({id,ts:Date.now(),from,to,text:text+(photo?' [Фото в Telegram]':'')});await env.DB.put('msgs',JSON.stringify(m));
+}
+function photoBytes(b){
+ if(!b.photo)return null;
+ const m=/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(b.photo);
+ if(!m||m[2].length>850000)throw Error('invalid_photo');
+ const bytes=Buffer.from(m[2],'base64');if(!bytes.length||bytes.length>600000)throw Error('invalid_photo');
+ return {bytes,type:'image/'+m[1],ext:m[1]};
+}
+async function deliver(env,chat,text,photo){
+ if(!photo)return botCall(env,'sendMessage',{chat_id:chat,text});
+ const form=new FormData();form.set('chat_id',chat);form.set('caption',text.slice(0,1024));form.set('photo',new Blob([photo.bytes],{type:photo.type}),'photo.'+photo.ext);return botCall(env,'sendPhoto',form);
+}
 export function telegramRoutes({json,readToken,getDb}) {
- let lastPoll=0;
  return async function route(env,req,url){
+  if(url.pathname==='/telegram/webhook'&&req.method==='POST'){
+   const expected=env.TELEGRAM_WEBHOOK_SECRET||'',provided=req.headers.get('x-telegram-bot-api-secret-token')||'';
+   if(!/^[A-Za-z0-9_-]{32,256}$/.test(expected)||Buffer.byteLength(provided)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(expected),Buffer.from(provided)))return json(env,{error:'forbidden'},403);
+   const u=await req.json(),m=u.message, state=await env.DB.get('telegram:v2','json');
+   if(!state?.enabled||!m||m.chat?.type!=='private'||!Number.isSafeInteger(u.update_id))return json(env,{ok:true});
+   const key='telegram:update:'+u.update_id;if(await env.DB.get(key,'json'))return json(env,{ok:true});
+   const db=await getDb(env),active=new Set(['admin',...db.users.filter(x=>!x.blocked).map(x=>x.id)]),chat=String(m.chat.id),text=String(m.text||m.caption||'').slice(0,4000);
+   const save=()=>env.DB.put('telegram:v2',JSON.stringify(state));
+   const start=/^\/start (m[a-f0-9]{48})$/.exec(text)?.[1];
+   if(start){const id=Object.keys(state.pending||{}).find(k=>active.has(k)&&state.pending[k].code===start&&state.pending[k].expires>Date.now());if(id&&!Object.entries(state.links).some(([k,v])=>k!==id&&active.has(k)&&v.chat===chat)){state.links[id]={chat,tg:String(m.from?.username||'')};delete state.pending[id];await save();await botCall(env,'sendMessage',{chat_id:chat,text:'Monera: Telegram подключён.'});}}
+   else if(text==='/off'){for(const id of Object.keys(state.links))if(state.links[id].chat===chat){delete state.links[id];await removeSignal(env,id)}await save();}
+   else if(chat===state.links.admin?.chat&&m.reply_to_message){
+    const ref=await env.DB.get('telegram:reply:'+m.reply_to_message.message_id,'json');
+    if(ref&&ref.chat===chat&&ref.bot===state.bot&&active.has(ref.uid)&&state.links[ref.uid]?.chat){
+     if(text||m.photo?.length){const target=state.links[ref.uid].chat;const r=m.photo?.length?await botCall(env,'sendPhoto',{chat_id:target,photo:m.photo.at(-1).file_id,caption:('Ответ администратора\n'+text).slice(0,1024)}):await botCall(env,'sendMessage',{chat_id:target,text:('Ответ администратора\n'+text).slice(0,4000)});if(!r.ok)return json(env,{error:'telegram_failed'},502);await record(env,'admin',ref.uid,text,!!m.photo?.length,'tg-update-'+u.update_id);await botCall(env,'sendMessage',{chat_id:chat,text:'Ответ отправлен.'});}
+    }else await botCall(env,'sendMessage',{chat_id:chat,text:'Не найден активный получатель. Ответьте на исходное сообщение поддержки.'});
+   }
+   await env.DB.put(key,'true',{expirationTtl:2*86400});return json(env,{ok:true});
+  }
   const tk=await readToken(env,req); if(!tk)return json(env,{error:'unauthorized'},401);
   const admin=tk.r==='a', uid=tk.s, token=env.TELEGRAM_BOT_TOKEN?.trim();
   const db=await getDb(env), active=new Set(['admin',...db.users.filter(u=>!u.blocked).map(u=>u.id)]);
@@ -14,28 +59,22 @@ export function telegramRoutes({json,readToken,getDb}) {
   const path=url.pathname, method=req.method;
   let b={};if(method==='POST')try{b=await req.json()}catch{return err('bad_request')}
   if(path==='/telegram/config'&&method==='POST'){
-   if(!admin)return err('forbidden',403);
+   if(uid!=='admin')return err('forbidden',403);
    if(b.enabled===false){state.enabled=false;await save();return ok({enabled:false})}
    if(!token)return err('token_missing');
    const who=await call('getMe');if(!who.ok||!who.result?.username)return err('bot_invalid');
-   const hook=await call('getWebhookInfo');if(!hook.ok||hook.result?.url)return err('bot_has_webhook');
-   if(state.bot!==who.result.username){state.links={};state.pending={};state.offset=0;lastPoll=0;await saveSignals(env,{});}
+   if(uid!=='admin')return err('forbidden',403);
+   const secret=env.TELEGRAM_WEBHOOK_SECRET||'',base=env.PUBLIC_BASE_URL||'';
+   if(!/^[A-Za-z0-9_-]{32,256}$/.test(secret)||!/^https:\/\/[^/]+\/?$/.test(base))return err('webhook_config_missing');
+   const hookUrl=base.replace(/\/$/,'')+'/telegram/webhook';
+   const hook=await call('getWebhookInfo');if(!hook.ok)return err('telegram_failed',502);
+   if(hook.result?.url&&hook.result.url!==hookUrl)return err('bot_has_webhook');
+   const registered=await call('setWebhook',{url:hookUrl,secret_token:secret,allowed_updates:['message']});if(!registered.ok)return err('telegram_failed',502);
+   if(state.bot!==who.result.username){state.links={};state.pending={};state.offset=0;await saveSignals(env,{});}
    state.bot=who.result.username;state.enabled=true;await save();return ok({enabled:true,bot:state.bot});
   }
   const enabled=!!(token&&state.enabled&&state.bot);
   if(path==='/telegram/status'&&method==='GET'){
-   if(enabled&&Object.values(state.pending).some(p=>p.expires>Date.now())&&Date.now()-lastPoll>3000){
-    lastPoll=Date.now();const updates=await call('getUpdates',{offset:state.offset,limit:100,timeout:0,allowed_updates:['message']});
-    if(updates.ok){for(const u of updates.result||[]){state.offset=Math.max(state.offset,u.update_id+1);const m=u.message;if(m?.chat?.type!=='private')continue;
-     const chat=String(m.chat.id), text=String(m.text||'');
-     if(text==='/off'){for(const id of Object.keys(state.links))if(state.links[id].chat===chat){delete state.links[id];await removeSignal(env,id)}continue;}
-     const code=/^\/start (m[a-f0-9]{48})$/.exec(text)?.[1];if(!code)continue;
-     const id=Object.keys(state.pending).find(k=>active.has(k)&&state.pending[k].code===code&&state.pending[k].expires>Date.now());if(!id)continue;
-     // One Telegram chat per Monera account; never overwrite someone else's association.
-     if(Object.entries(state.links).some(([k,v])=>k!==id&&active.has(k)&&v.chat===chat))continue;
-     state.links[id]={chat,tg:String(m.from?.username||'')};delete state.pending[id];
-    }await save();}
-   }
    const links=Object.fromEntries(Object.entries(state.links).filter(([k])=>active.has(k)).map(([k,v])=>[k,{...v,name:k==='admin'?'Админ':db.users.find(u=>u.id===k)?.first+' '+db.users.find(u=>u.id===k)?.last}]));
    return ok({enabled,bot:enabled?state.bot:'',connected:enabled&&!!links[uid],support:enabled&&!!links.admin,...(admin?{links:enabled?links:{},signalCount:Object.entries(await signals(env)).filter(([id,a])=>enabled&&links[id]?.chat===a.chat&&a.bot===state.bot).length}:{})});
   }
@@ -55,7 +94,7 @@ export function telegramRoutes({json,readToken,getDb}) {
    s[uid]={...a,chat:link.chat,bot:state.bot,last:0,ts:0,rem:0};await saveSignals(env,s);return ok({signal:a});
   }
   if(method!=='POST')return err('not_found',404);
-  const text=typeof b.text==='string'?b.text.trim().slice(0,4000):'';if(!text)return err('empty_text');
+  const text=typeof b.text==='string'?b.text.trim().slice(0,4000):'';let photo=null;try{photo=photoBytes(b)}catch{return err('invalid_photo')}if(!text&&!(photo&&['/telegram/support','/telegram/broadcast'].includes(path)))return err('empty_text');
   if(path==='/telegram/note'){
    const link=state.links[uid];if(!link)return err('not_connected');
    const r=await call('sendMessage',{chat_id:link.chat,text});if(!r.ok)return err('telegram_failed',502);
@@ -69,13 +108,16 @@ export function telegramRoutes({json,readToken,getDb}) {
   }
   if(path==='/telegram/support'){
    if(admin||!state.links[uid]||!state.links.admin)return err('not_connected');const u=db.users.find(x=>x.id===uid);
-   const r=await call('sendMessage',{chat_id:state.links.admin.chat,text:('✉️ '+u.first+' '+u.last+'\n\n'+text).slice(0,4000)});return r.ok?ok({}):err('telegram_failed',502);
+   const chat=state.links.admin.chat;
+   const r=await deliver(env,chat,('✉️ '+u.first+' '+u.last+'\n\n'+text).slice(0,4000),photo);
+   if(!r.ok)return err('telegram_failed',502);
+   await env.DB.put('telegram:reply:'+r.result.message_id,JSON.stringify({uid,chat,bot:state.bot}),{expirationTtl:7*86400});await record(env,uid,'admin',text,!!photo);return ok({});
   }
   if(path==='/telegram/broadcast'){
    if(!admin)return err('forbidden',403);
    // A single recipient per request avoids blocking the API with a long broadcast.
    const id=String(b.target||'');if(id==='admin'||!active.has(id)||!state.links[id])return err('not_connected');
-   const r=await call('sendMessage',{chat_id:state.links[id].chat,text:('📢 Сообщение от админа\n\n'+text).slice(0,4000)});return r.ok?ok({}):err('telegram_failed',502);
+   const r=await deliver(env,state.links[id].chat,('📢 Сообщение от админа\n\n'+text).slice(0,4000),photo);if(!r.ok)return err('telegram_failed',502);await record(env,'admin',id,text,!!photo);return ok({});
   }
   return err('not_found',404);
  };

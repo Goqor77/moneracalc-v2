@@ -1,6 +1,6 @@
 import {backupRoute} from './backup.mjs';
 import {googleRoutes} from './google.mjs';
-import {telegramRoutes} from './telegram.mjs';
+import {telegramRoutes,telegramAccountNotice} from './telegram.mjs';
 /* Monera: сервер пользователей и курса (Cloudflare Worker + KV)
    Нужно: KV-привязка с именем DB, секреты APP_SECRET и ADMIN_PASSWORD.
    Необязательно: переменная ALLOWED_ORIGIN (например, https://имя.github.io). */
@@ -139,7 +139,7 @@ async function admin(env, request, url, ctx) {
       case 'unlink_google': if(!u.pk&&!u.lh)return json(env,{error:'password_required'},400);delete u.googleSub;delete u.googleEmail;revoke(u);break;
       default:return json(env,{error:'bad_request'},400);
     }
-    audit(db,tk.s,b.action,u.id);await saveDb(env,db);return json(env,list());
+    audit(db,tk.s,b.action,u.id);await saveDb(env,db);try{await telegramAccountNotice(env,u.id,b.action)}catch{}return json(env,list());
   }
 
   if (path === '/admin/users' && request.method === 'PUT') {
