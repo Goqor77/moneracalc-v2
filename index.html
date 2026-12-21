@@ -293,6 +293,13 @@ body.is-admin #toAdm{display:grid}
 .brow span{flex:1;min-width:0;font-size:15px;font-weight:600;overflow-wrap:break-word;word-break:normal}
 .bbtns{display:flex;gap:6px;flex:none}
 .brow button{width:auto;margin:0;flex:none;padding:7px 11px;border-radius:99px;font-size:12.5px}
+ .brow .bankMove{display:flex;gap:3px;flex:none;align-items:center}
+.brow .bankMove button{padding:7px 8px;min-width:30px}
+.brow .bankGrip{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.brow.bankDragging{opacity:.55}
+.brow.bankTarget{outline:2px solid #eac574;outline-offset:-2px}
+.brow .bankMove button:disabled{opacity:.3;cursor:default}
+@media(max-width:480px){.brow[data-bank-order]{flex-wrap:wrap;gap:6px}.brow[data-bank-order] .bbtns{margin-left:auto}}
 .brow button.arm{background:var(--red-bg);border-color:var(--red-line);color:var(--red)}
 .addrow{display:flex;gap:8px;margin:8px 0 6px}
 .addrow .txt{flex:1;min-width:0}
@@ -906,7 +913,7 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
   </div>
   <div class="card adm-card" id="admBanksCard">
    <p class="cap">Банки</p>
-   <p class="hint" id="bankState">Список для выбора в калькуляторе. Правки сразу действуют на этом устройстве.</p>
+   <p class="hint" id="bankState">Список для выбора в калькуляторе. Перетащите банк за ⠿ или используйте стрелки ↑ ↓. Правки сразу действуют на этом устройстве.</p>
    <p class="lbl">Российские банки</p>
    <div id="admBanksRu"></div>
    <div class="addrow"><input class="txt" id="addRu" type="text" maxlength="60" placeholder="Новый банк" autocomplete="off"><button id="addRuBtn" type="button">Добавить</button></div>
@@ -1820,6 +1827,31 @@ const bankArr=k=>k==='ru'?BANKS_RU:BANKS_AM;
 function setBankState(text,cls){const e=$('bankState');if(!e)return;e.textContent=text;e.className='hint '+(cls||'')}
 let editBank=null;
 const mkBtn=(t,c)=>{const b=document.createElement('button');b.type='button';b.textContent=t;if(c)b.className=c;return b};
+function moveBank(k,name,to){
+ const arr=bankArr(k),from=arr.indexOf(name);
+ if(from<0||to<0||to>=arr.length||from===to)return;
+ arr.splice(from,1);arr.splice(to,0,name);
+ armedBank=null;clearTimeout(armTimer);
+ saveBankLists('Изменён порядок банков');
+}
+function addBankMove(row,k,name,box){
+ const controls=document.createElement('div');controls.className='bankMove';
+ const arr=bankArr(k),idx=arr.indexOf(name);
+ row.dataset.bankOrder=String(idx);
+ const grip=mkBtn('⠿','ghost bankGrip'),up=mkBtn('↑','ghost'),down=mkBtn('↓','ghost');
+ grip.title='Перетащить банк';grip.setAttribute('aria-label','Перетащить '+name);
+ up.title='Выше';down.title='Ниже';up.setAttribute('aria-label','Переместить '+name+' выше');down.setAttribute('aria-label','Переместить '+name+' ниже');
+ up.disabled=idx===0;down.disabled=idx===arr.length-1;
+ up.onclick=()=>moveBank(k,name,bankArr(k).indexOf(name)-1);
+ down.onclick=()=>moveBank(k,name,bankArr(k).indexOf(name)+1);
+ let drag=null,target=null;
+ const clear=()=>{row.classList.remove('bankDragging');target?.classList.remove('bankTarget');target=null;drag=null;};
+ grip.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0)return;e.preventDefault();drag=e.pointerId;grip.setPointerCapture(drag);row.classList.add('bankDragging');});
+ grip.addEventListener('pointermove',e=>{if(drag!==e.pointerId)return;const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-bank-order]');const next=hit&&hit.parentElement===box&&hit!==row?hit:null;if(target!==next){target?.classList.remove('bankTarget');target=next;target?.classList.add('bankTarget');}});
+ grip.addEventListener('pointerup',e=>{if(drag!==e.pointerId)return;const to=target?Number(target.dataset.bankOrder):-1;clear();if(to>=0)moveBank(k,name,to);});
+ grip.addEventListener('pointercancel',clear);grip.addEventListener('lostpointercapture',clear);
+ controls.append(grip,up,down);row.appendChild(controls);
+}
 function renderAdmBanks(){
  let focusEl=null;
  [['ru','admBanksRu'],['am','admBanksAm']].forEach(([k,id])=>{
@@ -1859,7 +1891,7 @@ function renderAdmBanks(){
     const a=bankArr(k),ix=a.indexOf(name);if(ix>=0)a.splice(ix,1);
     saveBankLists('Удалён банк: '+name);
    });
-   grp.append(ed,del);row.append(sp,grp);box.appendChild(row);
+   addBankMove(row,k,name,box);grp.append(ed,del);row.append(sp,grp);box.appendChild(row);
   });
  });
  $('admBanksReset').textContent=banksResetArmed?'Точно вернуть? Нажмите ещё раз':'Вернуть стандартные списки';
