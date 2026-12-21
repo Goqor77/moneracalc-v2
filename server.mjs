@@ -1,3 +1,4 @@
+import {recordJob} from './monitor.mjs';
 import {makeBackup} from './backup.mjs';
 import {timingSafeEqual} from 'node:crypto';
 import {rates,history,tick,telegramCall} from './p2p.mjs';
@@ -27,7 +28,7 @@ const server=http.createServer(async(req,res)=>{try{
   const secret=env.BACKUP_CRON_SECRET||'', got=String(req.headers.authorization||''), expected='Bearer '+secret;
   if(secret.length<32||Buffer.byteLength(got)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(got),Buffer.from(expected)))return reply(res,403,{error:'forbidden'});
   if(!configured)return reply(res,503,{error:'not_configured'});
-  try{return reply(res,200,{ok:true,...await serial(()=>makeBackup(env,'daily'))})}catch{return reply(res,502,{error:'backup_failed'})}
+  const started=Date.now();try{const result=await serial(()=>makeBackup(env,'daily'));await recordJob(env,'backup',{ok:true,ms:Date.now()-started});return reply(res,200,{ok:true,...result})}catch{await recordJob(env,'backup',{ok:false,ms:Date.now()-started});return reply(res,502,{error:'backup_failed'})}
  }
  if(url.pathname==='/jobs/p2p'&&req.method==='POST'){
   const secret=env.P2P_CRON_SECRET||'',got=String(req.headers.authorization||'');const expected='Bearer '+secret;
@@ -36,14 +37,14 @@ const server=http.createServer(async(req,res)=>{try{
   // Only one scheduled job may be queued or running per server process.
   if(p2pRunning)return reply(res,200,{ok:true,skipped:true,reason:'p2p_already_running'});
   p2pRunning=true;
-  try{return reply(res,200,{ok:true,...await serial(()=>tick(env,telegramCall(env.TELEGRAM_BOT_TOKEN?.trim())))})}catch{return reply(res,502,{error:'rates_or_database_unavailable'})}finally{p2pRunning=false} 
+  const started=Date.now();try{const result=await serial(()=>tick(env,telegramCall(env.TELEGRAM_BOT_TOKEN?.trim())));await recordJob(env,'p2p',{ok:true,ms:Date.now()-started,checked:result.checked,sent:result.sent,failed:result.failed,marketUpdated:result.updated||null});return reply(res,200,{ok:true,...result})}catch{await recordJob(env,'p2p',{ok:false,ms:Date.now()-started});return reply(res,502,{error:'rates_or_database_unavailable'})}finally{p2pRunning=false} 
  }
  if(req.method==='GET'&&['/p2p.json','/rate-history.json'].includes(url.pathname)){
   if(!configured)return reply(res,503,{error:'not_configured'});
   try{return reply(res,200,url.pathname==='/p2p.json'?await rates(env):await history(env))}catch{return reply(res,502,{error:'rates_unavailable'})}
  }
  if(req.method==='GET'&&Object.hasOwn(files,url.pathname)){const f=files[url.pathname];res.writeHead(200,{'content-type':mime[f.split('.').pop()],'cache-control':'no-cache','x-content-type-options':'nosniff'});return res.end(await readFile(root+f));}
- if(!/^\/(login|me|sync|rate|auth\/google\/|admin\/|messages|telegram\/|push\/)/.test(url.pathname))return reply(res,404,{error:'not_found'});
+ if(!/^\/(login|me|sync|rate|auth\/google\/|security\/|admin\/|messages|telegram\/|push\/)/.test(url.pathname))return reply(res,404,{error:'not_found'});
  if(!configured)return reply(res,503,{error:'not_configured'});
  const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>(url.pathname==='/admin/backup/restore'?12*1024*1024:1024*1024))return reply(res,413,{error:'too_large'});chunks.push(chunk)}
  let body=Buffer.concat(chunks);const h=new Headers();for(const [k,v] of Object.entries(req.headers))if(v!==undefined)h.set(k,Array.isArray(v)?v.join(', '):v);
@@ -51,6 +52,6 @@ const server=http.createServer(async(req,res)=>{try{
  if(url.pathname==='/admin/import'&&req.method==='POST'){let list=[];try{const d=JSON.parse(env.LEGACY_USERS_JSON||'[]');list=(Array.isArray(d)?d:d.users||[]).map(u=>({...u,lh:u.h||u.lh}));}catch{return reply(res,400,{error:'invalid_import_config'})}body=Buffer.from(JSON.stringify({users:list}));}
  const request=new Request('http://localhost'+url.pathname+url.search,{method:req.method,headers:h,...(['GET','HEAD'].includes(req.method)?{}:{body})});
  const run=async()=>api.fetch(request,env,{waitUntil(p){p.catch(()=>{})}});
- const response=await (url.pathname==='/rate'?run():serial(run));const outHeaders=Object.fromEntries(response.headers);if(response.headers.getSetCookie().length)outHeaders['set-cookie']=response.headers.getSetCookie();res.writeHead(response.status,outHeaders);res.end(Buffer.from(await response.arrayBuffer()));
+ const response=await (['/rate','/admin/monitor'].includes(url.pathname)?run():serial(run));const outHeaders=Object.fromEntries(response.headers);if(response.headers.getSetCookie().length)outHeaders['set-cookie']=response.headers.getSetCookie();res.writeHead(response.status,outHeaders);res.end(Buffer.from(await response.arrayBuffer()));
  }catch(e){console.error('Request failed:',e.message);if(!res.headersSent)reply(res,500,{error:'server_error'});else res.end();}});
 server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Monera server ready'));

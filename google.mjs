@@ -1,3 +1,4 @@
+import {liveSession} from './security.mjs';
 import {randomBytes,createHash,createHmac,timingSafeEqual,createPublicKey,verify} from 'node:crypto';
 const rand=()=>randomBytes(32).toString('base64url');
 const cookie=(name,value,maxAge)=>`${name}=${value}; Path=/auth/google/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
@@ -16,9 +17,9 @@ export function googleRoutes({json,readToken,getDb,saveDb,newId,userLogin,audit,
  if(!cfg)return error('google_not_configured',503);
  const origin=req.headers.get('origin');if(req.method==='POST'&&origin!==cfg.base)return error('forbidden',403);
  if((p==='/auth/google/start'&&req.method==='GET')||(p==='/auth/google/link'&&req.method==='POST')){
- let uid=null,version=0;if(p.endsWith('/link')){const t=await readToken(env,req);if(!t||t.r!=='u')return error('unauthorized',401);uid=t.s;version=t.v||0;}
+ let uid=null,version=0,sid=null;if(p.endsWith('/link')){const t=await readToken(env,req);if(!t||t.r!=='u')return error('unauthorized',401);uid=t.s;version=t.v||0;sid=t.sid;}
  const state=rand(),nonce=rand(),verifier=rand();const q=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:cfg.uri,response_type:'code',scope:'openid email profile',state,nonce,code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',prompt:'select_account'});
- const dest='https://accounts.google.com/o/oauth2/v2/auth?'+q, c=cookie('monera_gstate',seal(env,{state,nonce,verifier,uid,version,exp:Date.now()+600000}),600);
+ const dest='https://accounts.google.com/o/oauth2/v2/auth?'+q, c=cookie('monera_gstate',seal(env,{state,nonce,verifier,uid,version,sid,exp:Date.now()+600000}),600);
  return uid?withCookie(json(env,{url:dest}),c):redirect(dest,c);
  }
  if(p==='/auth/google/callback'&&req.method==='GET'){
@@ -27,7 +28,7 @@ export function googleRoutes({json,readToken,getDb,saveDb,newId,userLogin,audit,
  try{
  const r=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code:url.searchParams.get('code'),client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,redirect_uri:cfg.uri,grant_type:'authorization_code',code_verifier:st.verifier}),signal:AbortSignal.timeout(15000)});if(!r.ok)return fail('failed');const tok=await r.json(),g=await verifyId(env,tok.id_token,st.nonce);
  const db=await getDb(env);let u=db.users.find(x=>x.googleSub===g.sub);
- if(st.uid){const target=db.users.find(x=>x.id===st.uid);if(!target||target.blocked||(target.sessionVersion||0)!==st.version)return fail('unauthorized');if((u&&u!==target)||(target.googleSub&&target.googleSub!==g.sub))return fail('already_linked');target.googleSub=g.sub;target.googleEmail=g.email;audit(db,target.id,'link_google',target.id);await saveDb(env,db);return fail('linked');}
+ if(st.uid){const target=db.users.find(x=>x.id===st.uid);if(!target||target.blocked||(target.sessionVersion||0)!==st.version||!liveSession(target.security,st.sid,st.version))return fail('unauthorized');if((u&&u!==target)||(target.googleSub&&target.googleSub!==g.sub))return fail('already_linked');target.googleSub=g.sub;target.googleEmail=g.email;audit(db,target.id,'link_google',target.id);await saveDb(env,db);return fail('linked');}
  if(!u){u={id:newId(),first:String(g.given_name||g.name||'Google').slice(0,40),last:String(g.family_name||'Пользователь').slice(0,40),pct:'',canPct:true,googleSub:g.sub,googleEmail:g.email,blocked:true,pending:true};db.users.push(u);audit(db,u.id,'register_google',u.id);await saveDb(env,db);return fail('pending');}
  if(u.blocked)return fail(u.pending?'pending':'blocked');
  const ticket=rand();await env.DB.put('google:ticket:'+ticket,JSON.stringify({uid:u.id,v:u.sessionVersion||0}),{expirationTtl:120});
@@ -36,7 +37,7 @@ export function googleRoutes({json,readToken,getDb,saveDb,newId,userLogin,audit,
  }
  if(p==='/auth/google/finish'&&req.method==='POST'){
  const ticket=readCookie(req,'monera_gticket'),clear=cookie('monera_gticket','',0);if(!/^[A-Za-z0-9_-]{43}$/.test(ticket))return withCookie(error('unauthorized',401),clear);
- const k='google:ticket:'+ticket,t=await env.DB.get(k,'json');if(!t)return withCookie(error('unauthorized',401),clear);await env.DB.delete(k);const db=await getDb(env),u=db.users.find(x=>x.id===t.uid);if(!u||u.blocked||(u.sessionVersion||0)!==t.v)return withCookie(error('unauthorized',401),clear);return withCookie(json(env,await userLogin(env,db,u)),clear);
+ const k='google:ticket:'+ticket,t=await env.DB.get(k,'json');if(!t)return withCookie(error('unauthorized',401),clear);await env.DB.delete(k);const db=await getDb(env),u=db.users.find(x=>x.id===t.uid);if(!u||u.blocked||(u.sessionVersion||0)!==t.v)return withCookie(error('unauthorized',401),clear);return withCookie(json(env,await userLogin(env,db,u,req,'google')),clear);
  }
  return error('not_found',404);
  };

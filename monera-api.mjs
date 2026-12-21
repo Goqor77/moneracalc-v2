@@ -1,3 +1,5 @@
+import {securityRoutes,stateFor,versionFor,liveSession,createSession,beginLogin} from './security.mjs';
+import {monitor} from './monitor.mjs';
 import {notificationRoutes,addNotice} from './notifications.mjs';
 import {reportRoutes} from './reports.mjs';
 import {walletRoutes} from './wallet.mjs';
@@ -36,8 +38,8 @@ const safeEq = (a, b) => { if (a.length !== b.length) return false; let d = 0; f
 const pwKey = async (env, pw) => HEX(await hmac(env.APP_SECRET, 'pw:' + norm(pw)));   // проверочное значение пароля
 const legacyKey = pw => sha256hex('monera|' + norm(pw));                              // для переноса старого списка
 
-async function signToken(env, role, sub, ttlMs, version=0) {
-  const payload = B64(enc.encode(JSON.stringify({ r: role, s: sub, v: version, e: Date.now() + ttlMs })));
+async function signToken(env, role, sub, ttlMs, version=0, sid) {
+  const payload = B64(enc.encode(JSON.stringify({ r: role, s: sub, v: version, sid, e: Date.now() + ttlMs })));
   const sig = B64(await hmac(env.APP_SECRET, 'tok:' + payload));
   return payload + '.' + sig;
 }
@@ -52,10 +54,11 @@ async function readToken(env, request, diagnose=false) {
     const d = JSON.parse(new TextDecoder().decode(UNB64(payload)));
     if (!d || d.e <= Date.now()) return null;
     if (!['a','u'].includes(d.r)) return null;
-    if (d.r === 'a' && d.s === 'admin') return d;
-    const db = await getDb(env), u = db.users.find(u => u.id === d.s);
+    const db = await getDb(env);
+    if (d.s === 'admin') return d.r==='a' && d.v===versionFor(env,db,'admin') && liveSession(db.rootSecurity,d.sid,d.v)?d:null;
+    const u = db.users.find(u => u.id === d.s);
     if (diagnose && u?.blocked) return {...d, denied:u.pending?'pending':'blocked'};
-    if (!u || u.blocked || (u.sessionVersion||0)!==(d.v||0) || (d.r==='a'&&!u.admin)) return null;
+    if (!u || u.blocked || (u.sessionVersion||0)!==(d.v||0) || (d.r==='a'&&!u.admin) || !liveSession(u.security,d.sid,d.v||0)) return null;
     if (Date.now()-(u.lastSeen||0)>300000) { u.lastSeen=Date.now(); await saveDb(env,db); }
     return d;
   } catch (e) { return null; }
@@ -70,11 +73,19 @@ const pub = u => ({ id: u.id, first: u.first, last: u.last, pct: u.pct == null ?
 const newId = () => 'u' + crypto.randomUUID().replaceAll('-','');
 const adminPub = u => ({...pub(u), admin:!!u.admin, blocked:!!u.blocked, pending:!!u.pending, googleEmail:u.googleEmail||'', googleLinked:!!u.googleSub, hasPassword:!!(u.pk||u.lh), lastLogin:u.lastLogin||0, lastSeen:u.lastSeen||0});
 function audit(db, actor, action, target) { db.audit=[{ts:Date.now(),actor,action,target},...(db.audit||[])].slice(0,200); }
-function revoke(u){u.sessionVersion=(u.sessionVersion||0)+1;}
-async function userLogin(env,db,u){
- u.lastLogin=u.lastSeen=Date.now();await saveDb(env,db);try{await addNotice(env,u.id,'security','Безопасность аккаунта','Выполнен вход в ваш аккаунт Monera.')}catch{}
- const userToken=await signToken(env,'u',u.id,30*86400e3,u.sessionVersion||0);
- return u.admin?{role:'admin',token:await signToken(env,'a',u.id,2*3600e3,u.sessionVersion||0),userToken,user:pub(u)}:{role:'user',token:userToken,user:pub(u)};
+function revoke(u){u.sessionVersion=(u.sessionVersion||0)+1;if(u.security)u.security.sessions=[];}
+async function issueLogin(env,db,uid,request,method){
+ const u=uid==='admin'?null:db.users.find(x=>x.id===uid);
+ const sid=createSession(env,db,uid,request,method),v=versionFor(env,db,uid);
+ if(u)u.lastLogin=u.lastSeen=Date.now();
+ await saveDb(env,db);
+ try{await addNotice(env,uid,'security','Безопасность аккаунта','Новый вход: '+(method==='google'?'Google':'пароль')+'. Проверьте список устройств в настройках безопасности.')}catch{}
+ if(uid==='admin')return {role:'admin',token:await signToken(env,'a',uid,2*3600e3,v,sid)};
+ const userToken=await signToken(env,'u',uid,30*86400e3,v,sid);
+ return u.admin?{role:'admin',token:await signToken(env,'a',uid,2*3600e3,v,sid),userToken,user:pub(u)}:{role:'user',token:userToken,user:pub(u)};
+}
+async function userLogin(env,db,u,request,method='google'){
+ return (await beginLogin(env,db,u.id,method))||await issueLogin(env,db,u.id,request,method);
 }
 
 async function rlGet(env, ip) { try { return await env.DB.get('rl:' + ip, 'json'); } catch (e) { return null; } }
@@ -102,8 +113,7 @@ async function login(env, request) {
   const [a, b] = await Promise.all([sha256hex(norm(pw)), sha256hex(norm(env.ADMIN_PASSWORD || '\u0000none'))]);
   if (env.ADMIN_PASSWORD && safeEq(a, b)) {
     if (st) { try { await env.DB.delete('rl:' + ip); } catch (e) {} }
-    try{await addNotice(env,'admin','security','Безопасность аккаунта','Выполнен вход главного администратора.')}catch{}
-    return json(env, { role: 'admin', token: await signToken(env, 'a', 'admin', 2 * 3600e3) });
+    const db=await getDb(env);return json(env,(await beginLogin(env,db,'admin','password'))||await issueLogin(env,db,'admin',request,'password'));
   }
   const db = await getDb(env), pk = await pwKey(env, pw);
   let u = db.users.find(x => x.pk && safeEq(x.pk, pk));
@@ -115,7 +125,7 @@ async function login(env, request) {
   if (u?.blocked) return json(env,{error:u.pending?'pending':'blocked'},403);
   if (!u) { await rlFail(env, ip, st); return json(env, { error: 'bad_password' }, 401); }
   if (st) { try { await env.DB.delete('rl:' + ip); } catch (e) {} }
-  return json(env, await userLogin(env,db,u));
+  return json(env, await userLogin(env,db,u,request,'password'));
 }
 
 
@@ -437,12 +447,14 @@ const reports=reportRoutes({json,readToken,getDb});
 const wallet=walletRoutes({json,readToken});
 const telegram=telegramRoutes({json,readToken,getDb});
 const google=googleRoutes({json,readToken,getDb,saveDb,newId,userLogin,audit,revoke});
+const security=securityRoutes({json,readToken,getDb,saveDb,issueLogin});
 export default {
   async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
     if (!env.DB || !env.APP_SECRET) return json(env, { error: 'not_configured' }, 500);
     const url = new URL(request.url);
     try {
+      if (url.pathname.startsWith('/security/')) return await security(env,request,url);
       if (url.pathname.startsWith('/auth/google/')) return await google(env,request,url);
       if (url.pathname.startsWith('/telegram/')) return await telegram(env,request,url);
       if (url.pathname === '/login' && request.method === 'POST') return await login(env, request);
@@ -465,6 +477,7 @@ export default {
         if (!tk || tk.r !== 'u') return json(env, { error: 'unauthorized' }, 401);
         return await userMessages(env, request, ctx, url, tk);
       }
+      if (url.pathname === '/admin/monitor' && request.method === 'GET') { const tk=await readToken(env,request); if(!tk||tk.r!=='a')return json(env,{error:'unauthorized'},401); if(tk.s!=='admin')return json(env,{error:'forbidden'},403); return json(env,await monitor(env)); }
       if (url.pathname.startsWith('/admin/')) return await admin(env, request, url, ctx);
       return json(env, { error: 'not_found' }, 404);
     } catch (e) {

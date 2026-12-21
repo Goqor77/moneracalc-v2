@@ -808,6 +808,9 @@ input.sw:checked::after{transform:translateX(20px);background:#1b1608}
 /* скрыть суммы */
 body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-sums .readout .stat b,body.hide-sums #histList .hp,body.hide-sums #histList .ht b,body.hide-sums #histList .hsub,body.hide-sums #histList pre,body.hide-sums .hstat b,body.hide-sums .need-out b,body.hide-sums #haDetails,body.hide-sums #haChart,body.hide-sums #saResult{filter:blur(9px);-webkit-user-select:none;user-select:none;transition:filter .2s}
 </style>
+<style>
+#monitorPanel[hidden]{display:none!important}.mon-monitor-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.mon-monitor-head .cap{margin-bottom:4px!important}.mon-monitor-pill{font-size:11px;font-weight:700;padding:5px 9px;border-radius:999px;white-space:nowrap;color:#bcb8ac;background:#2b2924;border:1px solid #48443b}.mon-monitor-pill[data-state=ok]{color:#7ad99b;background:#203528;border-color:#325c40}.mon-monitor-pill[data-state=warning]{color:#eac574;background:#362e1e;border-color:#65512e}.mon-monitor-pill[data-state=error]{color:#f18c94;background:#382326;border-color:#674047}.mon-monitor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:9px;margin:12px 0}.mon-monitor-tile{min-width:0;background:rgba(0,0,0,.16);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:6px}.mon-monitor-top{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}.mon-monitor-top strong{font-size:14px;color:inherit}.mon-monitor-detail{font-size:12px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}.mon-monitor-job{margin-top:8px}.mon-monitor-job strong{overflow-wrap:anywhere;font-size:12px}#monitorMetrics{white-space:pre-line;margin:10px 0}#monitorJobs{margin:10px 0}#monitorStamp{margin-top:9px}
+</style>
 </head>
 <body class="locked">
 <div class="splash" aria-hidden="true" onclick="this.remove()">
@@ -860,6 +863,7 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
   </div>
   <p class="hintline" id="modeHint"></p>
 
+  <button class="ghost only-srv" id="secUserOpen" type="button">Безопасность аккаунта · 2FA и устройства</button>
   <div id="googleLinkBox" hidden><span class="lbl">Аккаунт Google</span><p class="hintline" id="googleLinkState"></p><button class="ghost" id="googleLink" type="button">Привязать Google</button></div>
   <div id="tgBox" hidden>
    <span class="lbl">Telegram</span>
@@ -952,6 +956,16 @@ body.hide-sums #profit,body.hide-sums #pct,body.hide-sums .fcard .num,body.hide-
     <input class="txt" id="tgSendPhoto" type="file" accept="image/*">
     <button id="tgSendBtn" type="button">Отправить через бота</button>
    <p class="hint" id="tgSendState" style="margin-top:8px"></p>
+  </div>
+  <div class="card adm-card only-srv" id="secAdminPanel"><p class="cap">Monera Security</p><p class="hint">Двухфакторная авторизация и активные устройства</p><button class="ghost" id="secAdminOpen" type="button">Безопасность аккаунта</button></div>
+  <div class="card adm-card only-srv" id="monitorPanel" hidden>
+   <div class="mon-monitor-head"><div><p class="cap">Monera System Monitor</p><p class="hint">Состояние сервера и автоматических задач</p></div><span id="monitorSummary" class="mon-monitor-pill" data-state="unknown">Не проверено</span></div>
+   <p class="hint" id="monitorStamp" role="status" aria-live="polite">Нажмите «Проверить систему».</p>
+   <div id="monitorRows" class="mon-monitor-grid"></div>
+   <div id="monitorMetrics" class="hint"></div>
+   <div id="monitorJobs"></div>
+   <button class="ghost" id="monitorRefresh" type="button">Проверить систему</button>
+   <p class="hint">Данные обновляются при проверке. Для курсов показывается время сохранённого снимка, а не отдельный запрос к бирже. Лимиты трафика и часов проверяются в кабинетах Render и Supabase.</p>
   </div>
   <div class="card adm-card only-srv" id="backupPanel" hidden>
    <p class="cap">Резервные копии</p>
@@ -1333,6 +1347,7 @@ async function api(path,opts={}){
 }
 let admToken=null, admActor='admin', admRoot=true, admUser=null;
 async function acceptLogin(data){
+ if(data.twoFactorRequired){window.moneraTwoFactor(data);return;}
  store.del('monera_token');store.del('monera_session');
  if(data.role==='admin'){admToken=data.token;admUser=data.user||null;if(data.userToken)store.set('monera_token',data.userToken);await openAdmin();return;}
  admToken=null;admUser=null;store.set('monera_token',data.token);enter(data.user);
@@ -1401,11 +1416,10 @@ document.querySelectorAll('.opt').forEach(b=>b.addEventListener('click',()=>{
  if(m==='nick'&&!p.nick){$('modeHint').textContent='Сначала задайте никнейм выше.';return}
  p.mode=m;savePrefs();renderSettings();renderGreeting();
 }));
-function doLogout(){if($('saResult'))$('saResult').replaceChildren();bankReady=false;
+function doLogout(){const revokeToken=admToken||userToken();if(SERVER&&revokeToken)unsubscribeServer(revokeToken).finally(()=>api('/security/logout',{method:'POST',token:revokeToken,body:{}}));if($('saResult'))$('saResult').replaceChildren();bankReady=false;
  window.moneraSyncLeave?.();
  const wasAdm=!!admToken||!!(me&&me.id==='admin');
  const tk=userToken();
- if(SERVER&&tk)unsubscribeServer(tk);
  store.del('monera_session');store.del('monera_token');me=null;
  if(wasAdm){document.body.classList.remove('admin','is-admin');admToken=null;admUser=null;admList=[];closeHist&&closeHist()}
  sheet.classList.remove('open');
@@ -1430,7 +1444,7 @@ async function openAdmin(){
    admToken=null;return}
   admList=r.data.users.map(u=>({...u}));admRoot=r.data.root!==false;admActor=r.data.actor||'admin';
  }else admList=USERS.map(u=>({...u}));
- document.body.classList.add('admin');$('backupPanel').hidden=!SERVER||!admRoot;renderAdmin();renderGh();renderAdmBanks();window.moneraBanksRefresh?.();renderTg();refreshTgReg();tgCheckPublished();$('adm').scrollTop=0;
+ document.body.classList.add('admin');$('backupPanel').hidden=!SERVER||!admRoot;$('monitorPanel').hidden=!SERVER||!admRoot;renderAdmin();renderGh();renderAdmBanks();window.moneraBanksRefresh?.();renderTg();refreshTgReg();tgCheckPublished();$('adm').scrollTop=0;
 }
 function closeAdmin(){closeEdit();doLogout();$('auditList').textContent='';$('pw').focus()}
 function saveUsers(){
@@ -2963,6 +2977,7 @@ window.moneraSyncEnter=()=>{
 };
 window.moneraSyncLeave=()=>{active=null;clearTimeout(timer);clearTimeout(histTimer);histTimer=null;shot=null;for(const id of ['rub','bank','fact','usd','bankFrom','bankTo','rtInput']){if($(id))$(id).value='';}};
 window.moneraDenied=(reason)=>{
+ if(reason==='session'&&window.moneraSavingRecovery)return;
  const blocked=reason==='blocked',pending=reason==='pending';window.moneraSyncLeave();clearTimeout(histTimer);histTimer=null;
  store.del('monera_token');store.del('monera_session');me=null;admToken=null;admUser=null;admList=[];
  document.body.classList.remove('admin','is-admin');document.body.classList.add('locked');document.querySelectorAll('.open').forEach(e=>e.classList.remove('open'));
@@ -2971,7 +2986,7 @@ window.moneraDenied=(reason)=>{
  d.replaceChildren();const title=document.createElement('h2'),text=document.createElement('p'),btn=document.createElement('button');title.textContent=blocked?'⛔ Аккаунт заблокирован':pending?'Ожидание одобрения':'Сессия завершена';text.textContent=blocked?'Ваш аккаунт заблокирован администрацией. Для восстановления доступа обратитесь к администратору.':pending?'Дождитесь одобрения вашей регистрации администратором.':'Войдите повторно для продолжения.';btn.textContent='Понятно';btn.className='btn';btn.onclick=()=>d.close();d.append(title,text,btn);if(!d.open)d.showModal();
 };
 // Poll active sessions, including delegated admins, even when no changes are pending.
-async function check(){if(document.hidden)return;if(active){sync();return;}const tk=userToken();if(!tk||!admUser)return;const r=await api('/me',{token:tk});if(userToken()!==tk)return;if(r.data?.error==='blocked'||r.data?.error==='pending')window.moneraDenied(r.data.error);else if(r.status===401)window.moneraDenied('session');}
+async function check(){if(document.hidden||window.moneraSavingRecovery)return;if(active){sync();return;}const tk=userToken();if(!tk||!admUser)return;const r=await api('/me',{token:tk});if(userToken()!==tk)return;if(r.data?.error==='blocked'||r.data?.error==='pending')window.moneraDenied(r.data.error);else if(r.status===401)window.moneraDenied('session');}
 setInterval(check,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()});window.addEventListener('online',check);
 })();
 
@@ -3078,6 +3093,87 @@ function zip(files){let parts=[],central=[],offset=0,clen=0;for(const [name,text
 function xlsx(r){const sheet=[r.headers,...r.data].map((row,i)=>`<row r="${i+1}">${row.map((x,j)=>{const ref=String.fromCharCode(65+j)+(i+1);return typeof x==='number'&&Number.isFinite(x)?`<c r="${ref}"><v>${x}</v></c>`:`<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xml(x??'')}</t></is></c>`;}).join('')}</row>`).join('');return zip({'[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>','_rels/.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>','xl/workbook.xml':'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Monera" sheetId="1" r:id="rId1"/></sheets></workbook>','xl/_rels/workbook.xml.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>','xl/worksheets/sheet1.xml':`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="${r.headers.length}" width="22" customWidth="1"/></cols><sheetData>${sheet}</sheetData></worksheet>`});}
 e('reportExcel').onclick=()=>{const r=current();if(r)download(xlsx(r),'xlsx');};
 e('reportPdf').onclick=()=>{const r=current();if(!r)return;if(r.data.length>2000){status('Для PDF выберите не более 2000 записей. Excel и CSV доступны.');return;}const w=window.open('','_blank');if(!w){status('Разрешите всплывающие окна для печати.');return;}w.opener=null;const doc=w.document;doc.title='Monera — финансовый отчёт';const style=doc.createElement('style');style.textContent='@page{size:A4 landscape;margin:10mm}body{font:11px Arial,sans-serif;color:#111}table{width:100%;border-collapse:collapse;table-layout:fixed}td,th{border:1px solid #aaa;padding:4px;overflow-wrap:anywhere;white-space:pre-wrap}th{background:#eee}thead{display:table-header-group}tr{break-inside:avoid}@media print{button{display:none}}';doc.head.append(style);function add(tag,text,parent=doc.body){const x=doc.createElement(tag);if(text!=null)x.textContent=String(text);parent.append(x);return x;}add('h1','Monera — '+(r.kind==='calc'?'история расчётов':'банковские операции'));add('p','Записей: '+r.data.length+' · Время Еревана'+(r.limited?' · История ограничена':'')+' · Сохранённые записи');const btn=add('button','Печать / сохранить PDF');btn.onclick=()=>w.print();const table=add('table'),head=add('thead',null,table),hr=add('tr',null,head);r.headers.forEach(x=>add('th',x,hr));const body=add('tbody',null,table);r.data.forEach(row=>{const tr=add('tr',null,body);row.forEach(x=>add('td',x??'',tr));});w.print();};
+})();
+</script>
+
+<script>
+(()=>{
+ const el=id=>document.getElementById(id), panel=el('monitorPanel'), btn=el('monitorRefresh');
+ const labels={render:'Render · сервер',database:'Supabase · база',telegram:'Telegram · Webhook',binance:'Binance P2P',rapira:'Rapira · USDT/RUB',p2pJob:'P2P · автоматическая проверка',backupJob:'Резервное копирование · задача',backupStorage:'Supabase · хранилище копий'};
+ const states={ok:'В норме',warning:'Внимание',error:'Ошибка',unknown:'Нет данных'};
+ const date=t=>t?new Date(t).toLocaleString('ru-RU',{timeZone:'Asia/Yerevan'}):'—';
+ const mb=n=>Number.isFinite(n)?(n/1048576).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МиБ':'—';
+ const node=(tag,cls,txt)=>{const x=document.createElement(tag);if(cls)x.className=cls;if(txt!=null)x.textContent=txt;return x};
+ const auth=()=>SERVER&&admRoot&&document.body.classList.contains('admin')?admToken:null;
+ let owner=null,seq=0;
+ function reset(){seq++;owner=null;btn.disabled=false;el('monitorRows').replaceChildren();el('monitorJobs').replaceChildren();el('monitorMetrics').textContent='';el('monitorStamp').textContent='Нажмите «Проверить систему».';summary('unknown','Не проверено');}
+ function summary(state,text){const x=el('monitorSummary');x.dataset.state=state;x.textContent=text;}
+ function tile(name,state,details){const tile=node('div','mon-monitor-tile'),top=node('div','mon-monitor-top'),pill=node('span','mon-monitor-pill',states[state]||states.unknown);pill.dataset.state=state;top.append(node('strong','',name),pill);tile.append(top);for(const t of details.filter(Boolean))tile.append(node('div','mon-monitor-detail',t));return tile;}
+ function draw(d){const rows=d.rows||[],jobs=d.jobs||[];const all=[...rows,...jobs];const state=all.some(x=>x.status==='error')?'error':all.some(x=>x.status==='warning')?'warning':all.some(x=>x.status==='unknown')||!d.metrics?.cronAvailable?'unknown':'ok';summary(state,state==='ok'?'В норме':state==='error'?'Есть ошибки':state==='warning'?'Требует внимания':'Неполные данные');el('monitorStamp').textContent='Проверено: '+date(d.at)+' · Ереван';el('monitorRows').replaceChildren(...rows.map(x=>tile(labels[x.id]||x.id,x.status,[x.detail,x.at?'Последние данные: '+date(x.at):'',Number.isFinite(x.ms)?'Время: '+x.ms+' мс':'',Number.isFinite(x.uptime)?'Работает: '+Math.floor(x.uptime/3600)+' ч '+Math.floor(x.uptime%3600/60)+' мин':'',Number.isFinite(x.pending)?'Ожидающих сообщений: '+x.pending:'',x.lastError?'Последняя ошибка: '+date(x.lastError):'',x.id==='p2pJob'&&x.at?'Проверено: '+x.checked+' · отправлено: '+x.sent+' · ошибок: '+x.failed:'',Number.isFinite(x.count)?'Копий: '+x.count+' · '+mb(x.bytes):''])));
+ el('monitorMetrics').textContent=d.metrics?'Размер базы: '+mb(d.metrics.dbBytes)+'\nТаблица Monera: '+mb(d.metrics.tableBytes)+'\nФактический размер PostgreSQL, не показание счётчика тарифа.':'Расширенные метрики недоступны. Выполните setup-monitor.sql в Supabase.';
+ const jbox=el('monitorJobs');jbox.replaceChildren(node('p','cap','Расписание Supabase Cron'));for(const j of jobs){const x=tile(j.name,j.status,[j.active?'Расписание: '+j.schedule:'Задача отсутствует или выключена',j.at?'Последний запуск: '+date(j.at):'Запусков пока нет',j.lastStatus?'Статус SQL: '+j.lastStatus:'']);x.classList.add('mon-monitor-job');jbox.append(x);}jbox.append(node('p','hint','Статус Cron отражает запуск SQL. Результат HTTP-проверки смотрите в карточках P2P и резервного копирования.'));
+ }
+ btn.onclick=async()=>{const t=auth();if(!t)return;owner=t;const n=++seq;btn.disabled=true;el('monitorStamp').textContent='Проверяем систему…';try{const r=await api('/admin/monitor',{token:t,timeout:30000});if(seq!==n||auth()!==t)return;if(!r.ok){summary('error','Нет ответа');el('monitorStamp').textContent='Не удалось получить диагностику ('+(r.status||'нет связи')+'). Предыдущие данные, если есть, устарели.';return;}draw(r.data);}finally{if(seq===n)btn.disabled=false;}};
+ setInterval(()=>{if(owner&&auth()!==owner)reset();},500);
+})();
+</script>
+<style>
+#securityDialog,#twoFactorDialog{width:min(510px,calc(100vw - 28px));max-height:88dvh;overflow:auto;box-sizing:border-box;background:#191916;color:#eee8d9;border:1px solid #74613c;border-radius:22px;padding:18px;box-shadow:0 20px 70px #0009;overscroll-behavior:contain}
+#securityDialog::backdrop,#twoFactorDialog::backdrop{background:#000b;backdrop-filter:blur(4px)}
+.mon-sec-head{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}.mon-sec-head h2{color:#eac574;font-size:20px;margin:0}.mon-sec-head button{width:44px;min-width:44px;height:44px;padding:0;border-radius:50%;font-size:23px}.mon-sec-box{padding:14px;border:1px solid #514632;border-radius:16px;background:#23221e;margin-top:12px}.mon-sec-box h3{font-size:16px;color:#eac574;margin:0 0 8px}.mon-sec-box p{font-size:14px;line-height:1.45;color:#c2b9a6;margin:7px 0}.mon-sec-box button{margin-top:9px}.mon-sec-box [hidden],#securityDialog [hidden],#twoFactorDialog [hidden]{display:none!important}.mon-sec-qr{display:block;width:min(220px,100%);height:auto;margin:12px auto;background:white;border-radius:8px;image-rendering:pixelated}.mon-sec-key{user-select:all;overflow-wrap:anywhere;font:600 14px monospace;padding:10px;background:#131310;border-radius:8px;color:#f0d49a}.mon-sec-session{border-bottom:1px solid #4a453a;padding:12px 0;overflow-wrap:anywhere}.mon-sec-session:last-child{border-bottom:0}.mon-sec-session b{font-size:14px}.mon-sec-session small{display:block;margin-top:4px;color:#b5ad9d}.mon-sec-session button{font-size:13px;min-height:36px}.mon-sec-error{color:#ff9696!important;font-size:14px;min-height:16px}.mon-sec-codes{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));margin-top:12px}.mon-sec-codes code{display:block;user-select:all;padding:8px;background:#151512;border-radius:8px;font-size:12px;overflow-wrap:anywhere}.mon-sec-input{font-size:16px!important;letter-spacing:1px}.mon-sec-good{color:#74cf90!important}
+</style>
+<dialog id="twoFactorDialog" aria-labelledby="twoFactorTitle">
+ <div class="mon-sec-head"><h2 id="twoFactorTitle">Подтверждение входа</h2><button class="ghost" type="button" id="secCancelLogin" aria-label="Отменить вход">×</button></div>
+ <form id="secVerifyForm" class="mon-sec-box"><h3>Двухфакторная авторизация</h3><p>Введите шестизначный код из Authenticator или один из резервных кодов.</p><label class="lbl" for="secLoginCode">Код подтверждения</label><input class="txt mon-sec-input" id="secLoginCode" type="text" maxlength="30" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required><p class="mon-sec-error" id="secLoginError" role="alert"></p><button type="submit" id="secVerifyBtn">Подтвердить вход</button></form>
+</dialog>
+<dialog id="securityDialog" aria-labelledby="securityTitle">
+ <div class="mon-sec-head"><h2 id="securityTitle">Безопасность аккаунта</h2><button class="ghost" type="button" id="secClose" aria-label="Закрыть">×</button></div>
+ <p class="mon-sec-error" id="secError" role="status"></p>
+ <section class="mon-sec-box" id="secOverview"><h3>Двухфакторная авторизация</h3><p id="secState">Загрузка…</p><p id="secRecent"></p><button type="button" id="secSetup" hidden>Подключить Authenticator</button><button type="button" class="ghost" id="secRotate" hidden>Обновить резервные коды</button><button type="button" class="out" id="secDisable" hidden>Отключить 2FA</button></section>
+ <section class="mon-sec-box" id="secEnroll" hidden><h3>Подключение Authenticator</h3><p>1. Откройте Google Authenticator или совместимое приложение и отсканируйте QR. Если настраиваете с этого же телефона, добавьте ключ вручную (тип — по времени).</p><canvas id="secQr" class="mon-sec-qr" aria-label="QR-код подключения Authenticator"></canvas><div id="secManualKey" class="mon-sec-key"></div><button type="button" class="ghost" id="secCopyKey">Скопировать ключ</button><p>2. Введите текущий код из приложения.</p><form id="secEnrollForm"><label class="lbl" for="secEnrollCode">Шестизначный код</label><input class="txt mon-sec-input" id="secEnrollCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required><button type="submit">Включить 2FA</button><button type="button" class="ghost" id="secCancelEnroll">Отмена</button></form></section>
+ <section class="mon-sec-box" id="secAction" hidden><h3 id="secActionTitle"></h3><p id="secActionHint"></p><form id="secActionForm"><label class="lbl" for="secActionCode">Код подтверждения</label><input class="txt mon-sec-input" id="secActionCode" maxlength="30" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required><button type="submit">Подтвердить</button><button type="button" class="ghost" id="secCancelAction">Отмена</button></form></section>
+ <section class="mon-sec-box" id="secRecovery" hidden><h3>Резервные коды</h3><p>Сохраните эти 10 одноразовых кодов в безопасном месте. Они показаны только сейчас. Не отправляйте их другим людям.</p><div class="mon-sec-codes" id="secCodes"></div><button type="button" class="ghost" id="secCopyCodes">Скопировать коды</button><button type="button" id="secFinishCodes">Я сохранил коды</button></section>
+ <section class="mon-sec-box" id="secSessions"><h3>Активные устройства</h3><p>Здесь отображаются действующие сессии. Завершите незнакомый вход.</p><div id="secSessionList"></div><button type="button" class="ghost" id="secRefresh">Обновить список</button></section>
+</dialog>
+<script>
+(()=>{
+const e=id=>document.getElementById(id),d=e('securityDialog'),loginD=e('twoFactorDialog');
+const token=()=>admToken||userToken();let owner=null,ticket=null,busy=false,action=null,codes=[],needsRelogin=false,pollBusy=false;
+const errors={bad_code:'Неверный или уже использованный код. Дождитесь следующего кода в Authenticator.',two_factor_locked:'Слишком много попыток. Подождите 5 минут.',challenge_expired:'Время подтверждения истекло. Войдите заново.',reauth_required:'Для изменения 2FA выйдите и снова войдите в аккаунт, затем откройте этот раздел в течение 10 минут.',setup_expired:'Время подключения истекло. Начните подключение заново.',already_enabled:'2FA уже включена.',not_enabled:'2FA не включена.',unauthorized:'Сессия завершена. Войдите заново.',blocked:'Аккаунт заблокирован администрацией.'};
+const err=r=>errors[r.data?.error]||(r.status?'Ошибка ('+r.status+'). Попробуйте позже.':'Нет связи с сервером.');
+const msg=(s,good=false)=>{e('secError').textContent=s;e('secError').classList.toggle('mon-sec-good',good);};
+const call=(path,body,tk=owner)=>api('/security/'+path,{token:tk,...(body===undefined?{}:{method:'POST',body})});
+function clearSecret(){e('secEnroll').hidden=true;e('secManualKey').textContent='';e('secEnrollCode').value='';e('secQr').width=1;e('secQr').height=1;e('secAction').hidden=true;e('secActionCode').value='';action=null;}
+function clearCodes(){codes=[];e('secCodes').replaceChildren();e('secRecovery').hidden=true;}
+function forceLogin(){needsRelogin=false;window.moneraSavingRecovery=false;clearSecret();clearCodes();if(d.open)d.close();window.moneraDenied?.('session');}
+function reset(){owner=null;clearSecret();clearCodes();e('secSessionList').replaceChildren();e('secOverview').hidden=false;e('secSessions').hidden=false;msg('');}
+function format(ts){return new Date(ts).toLocaleString('ru-RU',{timeZone:'Asia/Yerevan'});}
+function renderStatus(data){e('secState').textContent=data.enabled?'Включена · осталось резервных кодов: '+data.recoveryRemaining:'Выключена. Защитите аккаунт дополнительным кодом.';e('secState').classList.toggle('mon-sec-good',data.enabled);e('secRecent').textContent=data.recent?'Для включения или отключения потребуется подтверждение.':'Для изменения 2FA сначала войдите заново.';e('secSetup').hidden=data.enabled;e('secRotate').hidden=!data.enabled;e('secDisable').hidden=!data.enabled;const box=e('secSessionList');box.replaceChildren();for(const s of data.sessions){const row=document.createElement('div');row.className='mon-sec-session';const name=document.createElement('b'),meta=document.createElement('small'),btn=document.createElement('button');const ua=s.device;const device=/iPhone/i.test(ua)?'iPhone':/iPad/i.test(ua)?'iPad':/Android/i.test(ua)?'Android':/Windows/i.test(ua)?'Windows':/Macintosh/i.test(ua)?'Mac':/Linux/i.test(ua)?'Linux':'Другое устройство';const browser=/Edg/i.test(ua)?'Edge':/OPR/i.test(ua)?'Opera':/Firefox|FxiOS/i.test(ua)?'Firefox':/Chrome|CriOS/i.test(ua)?'Chrome':/Safari/i.test(ua)?'Safari':'';name.textContent=device+(browser?' · '+browser:'')+(s.current?' · Текущая сессия':'');meta.textContent='Вход: '+format(s.created)+' · '+(s.method==='google'?'Google':'пароль')+' · до '+format(s.expires);btn.type='button';btn.className='ghost';btn.textContent=s.current?'Выйти с этого устройства':'Завершить сессию';btn.onclick=()=>perform(async()=>{if(!confirm('Завершить эту сессию?'))return;const r=await call('revoke',{id:s.id});if(!valid())return;if(!r.ok){msg(err(r));return;}if(r.data.current)forceLogin();else await refresh();});row.append(name,meta,btn);box.append(row);}}
+function valid(){return d.open&&owner&&owner===token();}
+async function refresh(){const r=await call('status');if(!valid())return;if(!r.ok){msg(err(r));if(r.status===401||r.data?.error==='blocked')window.moneraDenied?.(r.data?.error==='blocked'?'blocked':'session');return;}renderStatus(r.data);}
+async function perform(fn){if(busy)return;busy=true;const controls=[...d.querySelectorAll('button,input')];controls.forEach(b=>b.disabled=true);try{msg('');await fn();}catch{if(d.open)msg('Не удалось выполнить действие.');}finally{busy=false;controls.forEach(b=>b.disabled=false);}}
+function open(){if(!token()||d.open)return;reset();owner=token();d.showModal();perform(refresh);}
+e('secUserOpen').onclick=open;e('secAdminOpen').onclick=open;
+e('secClose').onclick=()=>{if(codes.length&&!confirm('Вы сохранили резервные коды? После закрытия они больше не появятся.'))return;if(needsRelogin)forceLogin();else d.close();};
+d.addEventListener('cancel',ev=>{if(needsRelogin||codes.length){ev.preventDefault();e('secClose').click();}});d.addEventListener('close',()=>{if(needsRelogin)forceLogin();else reset();});
+e('secRefresh').onclick=()=>perform(refresh);
+e('secSetup').onclick=()=>perform(async()=>{const r=await call('setup',{});if(!valid())return;if(!r.ok){msg(err(r));return;}clearSecret();e('secEnroll').hidden=false;e('secManualKey').textContent=r.data.secret;const matrix=r.data.qr,n=matrix.length,scale=5,q=e('secQr');q.width=q.height=(n+8)*scale;const c=q.getContext('2d');c.fillStyle='#fff';c.fillRect(0,0,q.width,q.height);c.fillStyle='#000';matrix.forEach((row,y)=>[...row].forEach((v,x)=>{if(v==='1')c.fillRect((x+4)*scale,(y+4)*scale,scale,scale);}));});
+e('secCopyKey').onclick=async()=>{try{await copyText(e('secManualKey').textContent);msg('Ключ скопирован.',true);}catch{msg('Скопируйте ключ вручную.');}};
+e('secCancelEnroll').onclick=clearSecret;
+function showCodes(data){clearSecret();codes=data.codes;needsRelogin=!!data.relogin;window.moneraSavingRecovery=needsRelogin;e('secOverview').hidden=true;e('secSessions').hidden=true;e('secRecovery').hidden=false;e('secCodes').replaceChildren();for(const value of codes){const c=document.createElement('code');c.textContent=value;e('secCodes').append(c);}msg('Сохраните резервные коды.',true);}
+e('secEnrollForm').onsubmit=ev=>{ev.preventDefault();perform(async()=>{window.moneraSavingRecovery=true;let ok=false;try{const r=await call('enable',{code:e('secEnrollCode').value});if(!valid())return;if(!r.ok){msg(err(r));return;}showCodes(r.data);ok=true;}finally{if(!ok)window.moneraSavingRecovery=false;}});};
+function choose(a){clearSecret();action=a;e('secAction').hidden=false;e('secActionTitle').textContent=a==='disable'?'Отключение 2FA':'Новые резервные коды';e('secActionHint').textContent=a==='disable'?'Введите код Authenticator или резервный код. Все сессии будут завершены.':'Введите код Authenticator. Старые резервные коды станут недействительными.';}
+e('secDisable').onclick=()=>choose('disable');e('secRotate').onclick=()=>choose('recovery');e('secCancelAction').onclick=clearSecret;
+e('secActionForm').onsubmit=ev=>{ev.preventDefault();perform(async()=>{if(!action)return;const r=await call(action,{code:e('secActionCode').value});if(!valid())return;if(!r.ok){msg(err(r));return;}if(r.data.codes)showCodes(r.data);else forceLogin();});};
+e('secCopyCodes').onclick=async()=>{try{await copyText(codes.join('\n'));msg('Резервные коды скопированы.',true);}catch{msg('Сохраните коды вручную.');}};
+e('secFinishCodes').onclick=()=>{if(needsRelogin)forceLogin();else{clearCodes();e('secOverview').hidden=false;e('secSessions').hidden=false;perform(refresh);}};
+window.moneraTwoFactor=challenge=>{ticket=challenge.ticket;e('secLoginCode').value='';e('secLoginError').textContent='';if(!loginD.open)loginD.showModal();};
+e('secCancelLogin').onclick=()=>loginD.close();loginD.addEventListener('close',()=>{ticket=null;e('secLoginCode').value='';});
+e('secVerifyForm').onsubmit=async ev=>{ev.preventDefault();if(!ticket||e('secVerifyBtn').disabled)return;const t=ticket;e('secVerifyBtn').disabled=true;try{const r=await call('verify',{ticket:t,code:e('secLoginCode').value},null);if(ticket!==t||!loginD.open)return;if(r.ok){loginD.close();await acceptLogin(r.data);return;}if(r.data?.error==='blocked'||r.data?.error==='pending'){loginD.close();window.moneraDenied?.(r.data.error);return;}e('secLoginError').textContent=err(r);if(r.data?.error==='challenge_expired'){ticket=null;}}finally{e('secVerifyBtn').disabled=false;}};
+// Existing user sync polls session state. Admin dashboard needs its own check, including root.
+async function poll(){if(document.hidden||pollBusy||needsRelogin||window.moneraSavingRecovery||!admToken)return;const tk=admToken;pollBusy=true;try{const r=await call('status',undefined,tk);if(admToken!==tk||needsRelogin||window.moneraSavingRecovery)return;if(r.status===401||r.data?.error==='blocked'||r.data?.error==='pending'){if(d.open)d.close();window.moneraDenied?.(r.data?.error==='blocked'?'blocked':r.data?.error==='pending'?'pending':'session');}}finally{pollBusy=false;}}
+setInterval(poll,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+setInterval(()=>{if(d.open&&!needsRelogin&&owner!==token())d.close();},500);
 })();
 </script>
 
