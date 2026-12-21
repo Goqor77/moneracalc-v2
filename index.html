@@ -2399,10 +2399,10 @@ if(SERVER){
   if(kind==='user'){
    if(!document.body.classList.contains('admin'))await openAdmin();
    const tab=document.querySelector('.adm-tabs');if(tab)tab.children[1].click();
-   if($('tgSendTo')){$('tgSendTo').value=uid;$('tgSendText').scrollIntoView({block:'center'});$('tgSendText').focus()}
+   window.moneraOpenSupportChat?.(uid);
   }else{
    $('openSupport').click();
-   setTimeout(()=>{const t=$('tgMsgText');if(t&&!$('supBox').hidden)t.focus()},450);
+   setTimeout(()=>$('scText')?.focus(),450);
   }
  };
  const panel=document.createElement('div');panel.className='npanel';panel.hidden=true;
@@ -2780,41 +2780,35 @@ function tradeArt(good){
 })();
 </script>
 <script>
-/* служба поддержки: окно «Написать администратору» */
+/* Monera support conversations */
 (()=>{
- const btn=$('openSupport'),old=$('tgMsgBox');
- const sec=document.createElement('section');sec.className='sheet';sec.setAttribute('role','dialog');sec.setAttribute('aria-modal','true');sec.setAttribute('aria-label','Служба поддержки');
- sec.innerHTML='<div class="card sheet-card sup-card"><div class="sheet-head"><h2>Служба поддержки</h2><button class="iconbtn" id="supClose" type="button" aria-label="Закрыть" style="margin:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>'
- +'<div class="sup-hero"><i>'+btn.innerHTML+'</i><div><b>Напишите администратору</b><small>Текст будет отправлен администратору в Telegram.</small></div></div>'
- +'<div id="supNo" hidden>Чтобы написать администратору, подключите Telegram в настройках.</div>'
- +'<div id="supBox"><div class="sup-topics" id="supTopics"><button type="button" data-p="Вопрос: ">❓ Вопрос</button><button type="button" data-p="Ошибка: ">🐞 Ошибка</button><button type="button" data-p="Доступ: ">🔑 Доступ</button><button type="button" data-p="Идея: ">💡 Идея</button></div>'
- +'<div id="supTa"></div><span class="sup-count" id="supCnt">0 / 900</span><div class="sup-file" id="supFile"><label for="tgMsgPhoto">📎 Прикрепить фото</label><span id="supFname">Фото не выбрано</span></div><div id="supSend"></div></div></div>';
- document.body.appendChild(sec);
- const t=$('tgMsgText'),ph=$('tgMsgPhoto'),send=$('tgMsgSend'),st=$('tgMsgState');
- t.placeholder='Опишите, что случилось или что хотите спросить';t.rows=5;
- sec.querySelector('#supTa').appendChild(t);
- sec.querySelector('#supFile').appendChild(ph);
- sec.querySelector('#supSend').append(send,st);
- const cnt=()=>{$('supCnt').textContent=t.value.length+' / 900'};
- const fn=()=>{$('supFname').textContent=ph.files&&ph.files[0]?ph.files[0].name:'Фото не выбрано'};
- t.addEventListener('input',cnt);ph.addEventListener('change',fn);
- new MutationObserver(()=>{cnt();fn()}).observe(st,{childList:true,characterData:true,subtree:true});
- $('supTopics').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(!t.value)t.value=b.dataset.p;t.focus();cnt()});
- const open=()=>{
-  const ok=old.style.display!=='none';
-  $('supBox').hidden=!ok;$('supNo').hidden=ok;
-  $('supNo').textContent=me&&me.id==='admin'?'Вы вошли как администратор. Сообщения от пользователей приходят вам в Telegram, отвечайте на исходное сообщение через функцию «Ответить».':'Чтобы написать администратору, подключите Telegram в настройках.';
-  sec.classList.add('open');cnt();fn();
- };
- const close=()=>sec.classList.remove('open');
- btn.addEventListener('click',open);
- $('supClose').addEventListener('click',close);
- sec.addEventListener('click',e=>{if(e.target===sec)close()});
- document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
- const vis=()=>{btn.hidden=!(typeof me!=='undefined'&&me&&document.body.classList.contains('admin')===false)};
- setInterval(vis,800);vis();
+ const btn=$('openSupport');
+ const adminBtn=document.createElement('button');adminBtn.type='button';adminBtn.className='ghost';adminBtn.textContent='Чат поддержки';adminBtn.hidden=true;$('admList').before(adminBtn);
+ const d=document.createElement('dialog');d.id='supportChat';d.setAttribute('aria-label','Чат поддержки');
+ d.innerHTML=`<div class="sc-head"><button id="scBack" class="ghost" type="button" hidden>‹ Диалоги</button><strong id="scTitle">Служба поддержки</strong><button id="scClose" class="iconbtn" type="button" aria-label="Закрыть">✕</button></div><div id="scThreads" hidden></div><div id="scMessages" role="log" aria-live="polite"></div><div id="scStatus" role="status"></div><form id="scForm"><div id="scAttachName"></div><div class="sc-compose"><label class="sc-attach" aria-label="Прикрепить фото">📎<input id="scPhoto" type="file" accept="image/jpeg,image/png,image/webp"></label><textarea id="scText" maxlength="4000" rows="2" placeholder="Написать сообщение…"></textarea><button id="scSend" type="submit">➤</button></div></form>`;
+ document.body.append(d);
+ const css=document.createElement('style');css.textContent=`#supportChat{box-sizing:border-box;width:min(660px,96vw);height:min(740px,92dvh);max-height:92dvh;max-width:96vw;padding:0;border:1px solid #76633b;border-radius:18px;background:#171715;color:#eee8d9;overflow:hidden}#supportChat[open]{display:flex;flex-direction:column}#supportChat::backdrop{background:#0009}.sc-head{display:flex;align-items:center;gap:8px;padding:12px;border-bottom:1px solid #454035}.sc-head strong{flex:1;color:#eac574;overflow-wrap:anywhere}.sc-head button{width:auto;margin:0}.sc-head [hidden],#supportChat [hidden]{display:none!important}#scThreads,#scMessages{flex:1;min-height:0;overflow:auto;padding:12px;overscroll-behavior:contain}#scMessages{display:flex;flex-direction:column;gap:9px}.sc-thread{display:block;text-align:left;margin:0 0 8px;padding:12px;background:#28251e;color:#eee;border:1px solid #494236;border-radius:12px;width:100%;white-space:normal}.sc-thread small{display:block;color:#bdb7aa;margin-top:5px;overflow-wrap:anywhere}.sc-bubble{align-self:flex-start;max-width:83%;background:#292824;border-radius:13px;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere}.sc-bubble.out{align-self:flex-end;background:#39301d;border:1px solid #655432}.sc-bubble time{display:block;font-size:11px;color:#bdb7aa;text-align:right;margin-top:5px}.sc-bubble img{display:block;max-width:100%;max-height:280px;object-fit:contain;border-radius:7px;margin-top:6px}.sc-bubble button{width:auto;margin:5px 0;font-size:12px;padding:6px}#scStatus,#scAttachName{padding:0 12px;color:#d8bc7e;font-size:12px;overflow-wrap:anywhere}#scForm{padding:8px 10px max(10px,env(safe-area-inset-bottom));border-top:1px solid #454035}.sc-compose{display:flex;gap:8px;align-items:center}.sc-compose textarea{flex:1;min-width:0;background:#24231f;color:#fff;border:1px solid #514a3c;border-radius:12px;padding:9px;resize:vertical;font:inherit}.sc-compose button{width:45px;margin:0;padding:10px}.sc-attach{position:relative;font-size:23px;cursor:pointer}.sc-attach input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}.sc-empty{color:#a9a294;text-align:center;margin:auto}.sc-badge{position:absolute;right:-4px;top:-4px;border-radius:12px;padding:2px 5px;background:#b33b37;color:white;font-size:11px;line-height:16px;min-width:16px;text-align:center}`;document.head.append(css);
+ const badge=document.createElement('span');badge.className='sc-badge';badge.hidden=true;btn.append(badge);
+ const e=id=>$(id),status=t=>e('scStatus').textContent=t;
+ const token=()=>document.body.classList.contains('admin')&&admRoot?admToken:userToken()||(me?.id==='admin'&&admRoot?admToken:null);
+ const isRoot=()=>!!admToken&&admRoot&&(!admUser||document.body.classList.contains('admin'));
+ let owner=null,root=false,selected='',busy=false,sending=false,signature='',pending=null,seq=0,lastBadge=0;
+ const call=(p,body,auth=owner)=>api('/telegram/chat/'+p,{token:auth,timeout:45000,...(body===undefined?{}:{method:'POST',body})});
+ const param=()=>root?'?id='+encodeURIComponent(selected):'';
+ const clearDraft=()=>{e('scText').value='';e('scPhoto').value='';e('scAttachName').textContent='';pending=null;};
+ function showList(){selected='';signature='';seq++;clearDraft();e('scMessages').replaceChildren();e('scMessages').hidden=true;e('scThreads').hidden=false;e('scForm').hidden=true;e('scBack').hidden=true;e('scTitle').textContent='Чат поддержки · Диалоги';status('');}
+ function showThread(id,name){selected=id;signature='';seq++;clearDraft();e('scMessages').replaceChildren();e('scMessages').hidden=false;e('scThreads').hidden=true;e('scForm').hidden=false;e('scBack').hidden=!root;e('scTitle').textContent=root?name:'Служба поддержки';status('');}
+ function renderThreads(data){const box=e('scThreads');box.replaceChildren();for(const t of data.threads){const b=document.createElement('button');b.type='button';b.className='sc-thread';const title=document.createElement('strong'),sub=document.createElement('small');title.textContent=t.name+(t.unread?' · '+t.unread+' новых':'')+(t.blocked?' · заблокирован':'');sub.textContent=t.last?.text||'Нет сообщений';b.append(title,sub);b.onclick=()=>{showThread(t.id,t.name);refresh();};box.append(b);}if(!data.threads.length)box.textContent='Нет пользователей.';}
+ function renderMessages(data,auth,snapshot){const box=e('scMessages');const sig=JSON.stringify(data.messages);if(signature===sig)return;const bottom=box.scrollHeight-box.scrollTop-box.clientHeight<100||!signature;signature=sig;box.replaceChildren();for(const m of data.messages){const div=document.createElement('div');div.className='sc-bubble '+m.dir;const text=document.createElement('div');text.textContent=m.text;div.append(text);if(m.image){const b=document.createElement('button');b.type='button';b.textContent='Открыть фото';b.onclick=async()=>{b.disabled=true;const q=(root?'?id='+encodeURIComponent(selected)+'&':'?')+'message='+encodeURIComponent(m.id);const r=await call('image'+q,undefined,auth);if(owner!==auth||snapshot!==seq)return;if(r.ok&&/^data:image\/(jpeg|png|webp);base64,/.test(r.data.photo)){const img=document.createElement('img');img.src=r.data.photo;img.alt='Фото из чата';b.replaceWith(img);}else{b.textContent='Фото недоступно · повторить';b.disabled=false;}};div.append(b);}const t=document.createElement('time');t.textContent=new Date(m.ts).toLocaleString('ru-RU',{timeZone:'Asia/Yerevan',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});div.append(t);box.append(div);}if(!data.messages.length){const x=document.createElement('div');x.className='sc-empty';x.textContent='Начните переписку. Здесь появятся сообщения.';box.append(x);}if(bottom)box.scrollTop=box.scrollHeight;}
+ async function refresh(){if(busy||!d.open||!owner||owner!==token())return;busy=true;const auth=owner,snapshot=seq;try{const listMode=root&&!selected;const r=await call(listMode?'threads':'thread'+param(),undefined,auth);if(!d.open||owner!==auth||snapshot!==seq)return;if(!r.ok){status('Не удалось обновить чат. Повторяем…');return;}if(listMode){renderThreads(r.data);return;}renderMessages(r.data,auth,snapshot);e('scForm').hidden=!!r.data.blocked;if(r.data.blocked)status('Аккаунт заблокирован. Отправка недоступна.');else if(!sending)status('');if(r.data.unread){const through=Math.max(0,...r.data.messages.filter(m=>m.dir==='in').map(m=>m.ts));await call('seen'+param(),{through},auth);}}finally{busy=false;}}
+ function open(id){const auth=token();if(!auth)return;owner=auth;root=isRoot();if(root&&id){const u=admList.find(x=>x.id===id);showThread(id,u?u.first+' '+u.last:'Диалог');}else if(root)showList();else showThread('', '');if(!d.open)d.showModal();refresh();}
+ window.moneraOpenSupportChat=open;btn.addEventListener('click',()=>open());adminBtn.onclick=()=>open();e('scClose').onclick=()=>d.close();e('scBack').onclick=()=>{showList();refresh()};d.addEventListener('close',()=>{owner=null;seq++;signature='';clearDraft();e('scMessages').replaceChildren();e('scThreads').replaceChildren();});e('scPhoto').onchange=()=>{e('scAttachName').textContent=e('scPhoto').files[0]?.name||'';pending=null;};e('scText').oninput=()=>{pending=null;};
+ e('scForm').onsubmit=async ev=>{ev.preventDefault();if(sending||!owner||owner!==token())return;const auth=owner,snapshot=seq;sending=true;e('scSend').disabled=true;e('scText').disabled=true;e('scPhoto').disabled=true;try{if(!pending){const text=e('scText').value.trim(),photo=await tgPhoto('scPhoto');if(!text&&!photo){status('Введите сообщение или выберите фото.');return;}pending={text,photo,nonce:crypto.randomUUID()};}if(owner!==auth||seq!==snapshot)return;const r=await call('send'+param(),pending,auth);if(owner!==auth||seq!==snapshot)return;if(!r.ok){status(r.data?.error==='photo_limit'?'Лимит фотографий за 7 дней достигнут. Можно отправить текст.':r.status===429?'Подождите секунду и повторите.':r.data?.error==='blocked'?'Аккаунт заблокирован.':'Не удалось отправить. Повторите.');return;}clearDraft();await refresh();status(r.data.telegram==='failed'?'Сообщение сохранено на сайте. Telegram недоступен.':'Сообщение сохранено.');}catch(err){if(owner===auth&&seq===snapshot)status(err.message||'Ошибка отправки');}finally{sending=false;e('scSend').disabled=false;e('scText').disabled=false;e('scPhoto').disabled=false;}};
+ let badgeBusy=false;async function refreshBadge(){if(document.hidden||badgeBusy)return;const auth=token();if(!auth){badge.hidden=true;adminBtn.hidden=true;return;}adminBtn.hidden=!admRoot||!admToken;btn.hidden=!me||document.body.classList.contains('admin');badgeBusy=true;try{const r=await call('threads',undefined,auth);if(auth!==token()||!r.ok)return;lastBadge=r.data.unread||0;badge.textContent=lastBadge>99?'99+':lastBadge;badge.hidden=!lastBadge;adminBtn.textContent='Чат поддержки'+(lastBadge&&isRoot()?' · '+lastBadge+' новых':'');}finally{badgeBusy=false;}}
+ setInterval(()=>{if(d.open&&owner!==token())d.close();if(!document.hidden&&d.open)refresh();btn.hidden=!me||document.body.classList.contains('admin');adminBtn.hidden=!admRoot||!admToken;},5000);setInterval(refreshBadge,20000);refreshBadge();
 })();
 </script>
+
 <script>
 /* ===== сводка, поиск и фильтры истории, Excel, обратный расчёт, скрыть суммы ===== */
 const hf={per:'all',kind:'all',q:'',from:0,to:Infinity};

@@ -18,7 +18,7 @@ const userHelp = `📖 Monera — помощь пользователю
 ВОЗМОЖНОСТИ
 📝 Заметки: сохраняйте расчёты и заметки на сайте, чтобы отправлять их в Telegram. Изменения отправленных заметок выполняются на сайте.
 🔔 P2P: на сайте откройте Binance P2P → «Мой сигнал». Укажите порог курса, сумму, банки и тихие часы. Там же можно проверить сигнал или выключить его. Автоматическая проверка настроена на каждую минуту; доставка зависит от доступности сервера.
-💬 Поддержка: нажмите значок гарнитуры на сайте, отправьте текст или фотографию. Ответ администратора придёт в Telegram. Напрямую отправлять сообщения поддержки в чат бота пока нельзя.
+💬 Поддержка: нажмите значок гарнитуры на сайте, отправьте текст или фотографию. Ответ администратора появится в чате сайта и, если возможно, в Telegram. Можно также писать текст или отправлять фото прямо в этот бот: сообщения появятся в чате поддержки сайта.
 📢 Уведомления: получайте сообщения администрации и уведомления об изменении статуса аккаунта.
 
 Настройки, история и управление аккаунтом доступны на сайте. Не отправляйте боту пароли и секретные ключи.`;
@@ -47,11 +47,11 @@ const adminHelp = `🛡 Monera — помощь главному админис�
 async function botCall(env,method,body={}){
  try{const multipart=body instanceof FormData;const r=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN.trim()+'/'+method,{method:'POST',...(multipart?{body}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(12000)});return await r.json()}catch{return {ok:false}}
 }
-async function record(env,from,to,text,photo=false,id=randomUUID()){
+async function record(env,from,to,text,photo=false,id=randomUUID(),extra={}){
  const m=await env.DB.get('msgs','json')||{list:[],adminSeen:0};
  if(m.list.some(x=>x.id===id))return;
  m.list=m.list.filter(x=>x.ts>Date.now()-7*86400000).slice(-999);
- m.list.push({id,ts:Date.now(),from,to,text:text+(photo?' [Фото в Telegram]':'')});await env.DB.put('msgs',JSON.stringify(m));
+ m.list.push({id,ts:Date.now(),from,to,text:text+(photo&&!extra.image?' [Фото в Telegram]':''),...extra});await env.DB.put('msgs',JSON.stringify(m));
 }
 function photoBytes(b){
  if(!b.photo)return null;
@@ -100,7 +100,7 @@ export function telegramRoutes({json,readToken,getDb}) {
     const mention=/^@([A-Za-z0-9_]+)(?:\s+|$)/.exec(text);
     if(m.reply_to_message&&command!=='people'){
      const ref=await env.DB.get('telegram:reply:'+m.reply_to_message.message_id,'json');
-     if(ref&&ref.chat===chat&&ref.bot===state.bot&&active.has(ref.uid)&&ref.uid!=='admin'&&state.links[ref.uid]?.chat)targetId=ref.uid;
+     if(ref&&ref.chat===chat&&ref.bot===state.bot&&active.has(ref.uid)&&ref.uid!=='admin')targetId=ref.uid;
      // Reply takes priority; explicit mentions cannot redirect a reply.
     }else if(mention){
      const name=mention[1].toLowerCase();
@@ -120,14 +120,20 @@ export function telegramRoutes({json,readToken,getDb}) {
      await botCall(env,'sendMessage',{chat_id:chat,text:rows.length?chunk:'Нет подключённых пользователей.'});
     }
     if(targetId&&(replyText||m.photo?.length)){
-     const target=state.links[targetId].chat;
-     const r=m.photo?.length?await botCall(env,'sendPhoto',{chat_id:target,photo:m.photo.at(-1).file_id,caption:('Ответ администратора\n'+replyText).slice(0,1024)}):await botCall(env,'sendMessage',{chat_id:target,text:('Ответ администратора\n'+replyText).slice(0,4000)});
-     if(!r.ok)return json(env,{error:'telegram_failed'},502);
-     await record(env,'admin',targetId,replyText,!!m.photo?.length,'tg-update-'+u.update_id);
+     const target=state.links[targetId]?.chat;
+     const r=!target?{ok:true}:m.photo?.length?await botCall(env,'sendPhoto',{chat_id:target,photo:m.photo.at(-1).file_id,caption:('Ответ администратора\n'+replyText).slice(0,1024)}):await botCall(env,'sendMessage',{chat_id:target,text:('Ответ администратора\n'+replyText).slice(0,4000)});
+     await record(env,'admin',targetId,replyText,!!m.photo?.length,'tg-update-'+u.update_id,m.photo?.length?{image:{file:m.photo.at(-1).file_id}}:{});
      const user=db.users.find(v=>v.id===targetId);
-     const confirmation=await botCall(env,'sendMessage',{chat_id:chat,text:'✅ Ответ отправлен: '+user.first+' '+user.last+' (@'+alias(targetId)+')'});
+     const confirmation=await botCall(env,'sendMessage',{chat_id:chat,text:(r.ok?'✅ Ответ сохранён: ':'⚠️ Ответ сохранён на сайте, Telegram не доставлен: ')+user.first+' '+user.last+' (@'+alias(targetId)+')'});
      if(confirmation.ok)await env.DB.put('telegram:reply:'+confirmation.result.message_id,JSON.stringify({uid:targetId,chat,bot:state.bot}),{expirationTtl:7*86400});
     }else if(command!=='people')await botCall(env,'sendMessage',{chat_id:chat,text:targetId?'Введите текст или прикрепите фото.':'Получатель не найден. Ответьте свайпом на сообщение поддержки или используйте @псевдоним текст. Список: /people.'});
+   }
+   else if(!text.startsWith('/')&&(text||m.photo?.length)){
+    const linked=Object.entries(state.links||{}).find(([id,v])=>id!=='admin'&&active.has(id)&&v.chat===chat);
+    if(linked){const [id]=linked;const mid='tg-update-'+u.update_id;await record(env,id,'admin',text,!!m.photo?.length,mid,m.photo?.length?{image:{file:m.photo.at(-1).file_id}}:{});
+     if(state.links?.admin?.chat){const dest=state.links.admin.chat;const label='✉️ '+(db.users.find(x=>x.id===id)?.first||'')+' '+(db.users.find(x=>x.id===id)?.last||'')+'\n@'+alias(id)+'\n\n'+text;const r=m.photo?.length?await botCall(env,'sendPhoto',{chat_id:dest,photo:m.photo.at(-1).file_id,caption:label.slice(0,1024)}):await botCall(env,'sendMessage',{chat_id:dest,text:label.slice(0,4000)});if(r.ok)await env.DB.put('telegram:reply:'+r.result.message_id,JSON.stringify({uid:id,chat:dest,bot:state.bot}),{expirationTtl:7*86400});}
+     await botCall(env,'sendMessage',{chat_id:chat,text:'Сообщение сохранено в чате поддержки.'});
+    }else await botCall(env,'sendMessage',{chat_id:chat,text:'Подключите аккаунт через сайт Monera. /help'});
    }
    await env.DB.put(key,'true',{expirationTtl:2*86400});return json(env,{ok:true});
   }
@@ -141,6 +147,9 @@ export function telegramRoutes({json,readToken,getDb}) {
   const ok=obj=>json(env,{ok:true,...obj});
   const path=url.pathname, method=req.method;
   let b={};if(method==='POST')try{b=await req.json()}catch{return err('bad_request')}
+  if(path.startsWith('/telegram/chat/')){
+   return chatRoute({env,req,url,tk,db,state,b,ok,err});
+  }
   if(path==='/telegram/config'&&method==='POST'){
    if(uid!=='admin')return err('forbidden',403);
    if(b.enabled===false){state.enabled=false;await save();return ok({enabled:false})}
@@ -216,4 +225,52 @@ export function telegramRoutes({json,readToken,getDb}) {
   }
   return err('not_found',404);
  };
+}
+
+// The website chat works independently of the Telegram integration.
+async function chatRoute({env,req,url,tk,db,state,b,ok,err}){
+ const root=tk.r==='a'&&tk.s==='admin', uid=tk.s, now=Date.now();
+ if(!root&&tk.r!=='u')return err('forbidden',403);
+ const path=url.pathname, method=req.method;
+ const stored=await env.DB.get('msgs','json')||{list:[]};
+ const list=(stored.list||[]).filter(x=>x.ts>now-7*86400000);
+ const marks=await env.DB.get('chat:seen:'+uid,'json')||{};
+ const own=id=>list.filter(x=>(x.from===id&&x.to==='admin')||(x.from==='admin'&&x.to===id));
+ const inbound=(x,id)=>root?x.from===id:x.from==='admin';
+ const unread=id=>own(id).filter(x=>inbound(x,id)&&x.ts>(marks[id]||0)).length;
+ if(path==='/telegram/chat/threads'&&method==='GET'){
+  const people=root?db.users:[db.users.find(x=>x.id===uid)].filter(Boolean);
+  const threads=people.map(u=>{const last=own(u.id).at(-1);return {id:u.id,name:[u.first,u.last].join(' '),blocked:!!u.blocked,unread:unread(u.id),last:last?{text:last.text,ts:last.ts}:null};}).sort((a,b)=>(b.last?.ts||0)-(a.last?.ts||0));
+  return ok({threads,unread:threads.reduce((n,t)=>n+t.unread,0)});
+ }
+ const id=root?String(url.searchParams.get('id')||b.target||''):uid;
+ const target=db.users.find(x=>x.id===id);
+ if(!target)return err('not_found',404);
+ const thread=own(id);
+ if(path==='/telegram/chat/thread'&&method==='GET')return ok({messages:thread.map(x=>({id:x.id,ts:x.ts,text:x.text,dir:(root?x.from==='admin':x.from===id)?'out':'in',image:!!x.image})),blocked:!!target.blocked,unread:unread(id)});
+ if(path==='/telegram/chat/seen'&&method==='POST'){
+  const last=thread.filter(x=>inbound(x,id)&&x.ts<=Number(b.through||0)).at(-1);if(last&&last.ts>(marks[id]||0)){marks[id]=last.ts;await env.DB.put('chat:seen:'+uid,JSON.stringify(marks));}return ok({});
+ }
+ if(path==='/telegram/chat/image'&&method==='GET'){
+  const m=thread.find(x=>x.id===url.searchParams.get('message'));if(!m?.image)return err('not_found',404);
+  if(m.image.key){const data=await env.DB.get(m.image.key,'json');return data?ok({photo:data}):err('not_found',404);}
+  if(m.image.file&&env.TELEGRAM_BOT_TOKEN){try{const f=await botCall(env,'getFile',{file_id:m.image.file});const fp=f.result?.file_path;if(!f.ok||!fp||!/^photos\/[\w.-]+$/.test(fp)||f.result.file_size>2000000)return err('image_unavailable',404);const r=await fetch('https://api.telegram.org/file/bot'+env.TELEGRAM_BOT_TOKEN.trim()+'/'+fp,{signal:AbortSignal.timeout(10000)});if(!r.ok)return err('image_unavailable',502);const bytes=Buffer.from(await r.arrayBuffer());if(bytes.length>2000000)return err('image_unavailable',413);return ok({photo:'data:image/jpeg;base64,'+bytes.toString('base64')});}catch{return err('image_unavailable',502)}}
+  return err('not_found',404);
+ }
+ if(path==='/telegram/chat/send'&&method==='POST'){
+  if(target.blocked)return err('blocked',403);
+  const text=typeof b.text==='string'?b.text.trim().slice(0,4000):'';
+  let photo;try{photo=photoBytes(b)}catch{return err('invalid_photo');}
+  if(!text&&!photo)return err('empty_text');
+  const nonce=String(b.nonce||'');if(!/^[a-f0-9-]{36}$/i.test(nonce))return err('bad_request');
+  const mid='webchat-'+uid+'-'+nonce;if(thread.some(x=>x.id===mid))return ok({duplicate:true});
+  const from=root?'admin':id,to=root?id:'admin';
+  if(list.some(x=>x.from===from&&x.to===to&&now-x.ts<1000))return err('too_fast',429);
+  let extra={};if(photo){if(list.filter(x=>x.image?.key).length>=50)return err('photo_limit',429);const key='chat:image:'+mid;await env.DB.put(key,JSON.stringify(b.photo),{expirationTtl:7*86400});extra={image:{key}};}
+  await record(env,from,to,text,!!photo,mid,extra);
+  let telegram='not_connected';const chat=state.enabled&&env.TELEGRAM_BOT_TOKEN&&state.links?.[to]?.chat;
+  if(chat){const label=root?'Ответ администратора\n':'✉️ '+target.first+' '+target.last+'\n@'+alias(id)+'\n\n';const r=await deliver(env,chat,(label+text).slice(0,4000),photo);telegram=r.ok?'sent':'failed';if(r.ok&&!root)await env.DB.put('telegram:reply:'+r.result.message_id,JSON.stringify({uid:id,chat,bot:state.bot}),{expirationTtl:7*86400});}
+  return ok({telegram});
+ }
+ return err('not_found',404);
 }
