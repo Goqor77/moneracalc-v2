@@ -2093,7 +2093,7 @@ function openEdit(id){
  const u=id?admList.find(x=>x.id===id):null;
  $('editTitle').textContent=u?'Изменить пользователя':'Новый пользователь';
  $('eFirst').value=u?u.first:'';$('eLast').value=u?u.last:'';
- $('ePw').value='';$('ePw').placeholder=u?'Оставьте пустым, чтобы не менять':'Пароль (от 8 символов)';
+ $('ePw').value='';$('ePw').placeholder=u?'Оставьте пустым, чтобы не менять':'Пароль (от 4 символов)';
  $('ePct').value=u?u.pct:'';
  setAllow(u?u.canPct!==false:true);
  $('eErr').textContent='';
@@ -2113,7 +2113,7 @@ async function saveEdit(){
  if(pctRaw!==''){const n=Number(pctRaw);if(!isFinite(n)||n<0||n>100)return err('Процент должен быть числом от 0 до 100.');pct=String(n)}
  const existing=editId?admList.find(x=>x.id===editId):null;
  const canPct=$('ePctAllow').getAttribute('aria-checked')==='true';
- if((pw.trim()!==''||!existing)&&pw.trim().length<(SERVER?8:4))return err('Пароль должен быть не короче '+(SERVER?8:4)+' символов.');
+ if((pw.trim()!==''||!existing)&&pw.trim().length<4)return err('Пароль должен содержать минимум 4 символа.');
  if(SERVER){
   const body={first,last,pct,canPct};
   if(existing)body.id=existing.id;
@@ -2124,7 +2124,7 @@ async function saveEdit(){
   if(r.status===409)return err('Такой пароль уже занят, придумайте другой.');
   if(r.status===401){err('Сессия админа истекла. Выйдите и войдите снова.');return}
   if(r.status===0)return err('Нет связи с сервером. Изменения не сохранены.');
-  if(!r.ok||!r.data)return err(({short_password:'Пароль должен содержать минимум 8 символов.',forbidden:'Недостаточно прав.'}[r.data?.error])||'Не удалось сохранить: '+(r.data?.error||r.status));
+  if(!r.ok||!r.data)return err(({short_password:'Пароль должен содержать минимум 4 символа.',forbidden:'Недостаточно прав.'}[r.data?.error])||'Не удалось сохранить: '+(r.data?.error||r.status));
   admList=r.data.users.map(u=>({...u}));renderAdmin();closeEdit();
   return;
  }
